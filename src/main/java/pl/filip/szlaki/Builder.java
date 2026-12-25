@@ -197,7 +197,7 @@ final class Builder {
 
         int surface = world.getTopY(Heightmap.Type.MOTION_BLOCKING_NO_LEAVES, centerX, centerZ) - 1;
         boolean flush = kind.equals("pustynia") || kind.equals("sawanna") || kind.equals("gory")
-                || kind.equals("las") || kind.equals("wisnia") || kind.equals("badlands");
+                || kind.equals("las") || kind.equals("bagna") || kind.equals("badlands");
         int y = flush ? surface : surface + 1;
 
         // Po obrocie szablon "rośnie" w inną stronę, stąd przesunięcie punktu startu.
