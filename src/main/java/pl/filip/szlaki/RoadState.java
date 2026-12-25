@@ -8,6 +8,7 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.PersistentState;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 
 /** Znane wioski i drogi, zapisywane razem ze światem. */
@@ -16,28 +17,27 @@ final class RoadState extends PersistentState {
     final List<Road> roads = new ArrayList<>();
 
     static RoadState get(ServerWorld world) {
-        return world.getPersistentStateManager().getOrCreate(RoadState::read, RoadState::new, "karczmy_szlaki");
+        return world.getPersistentStateManager().getOrCreate(RoadState::read, RoadState::new, "karczmy_szlaki2");
     }
 
-    /** Dodaje wioskę i łączy ją z najbliższą znaną, jeśli nie jest za daleko. */
+    /** Dodaje wioskę i prowadzi drogi do (najwyżej) dwóch najbliższych znanych. */
     void addVillage(BlockPos pos) {
-        BlockPos nearest = null;
-        double best = 900.0;
         for (BlockPos other : villages) {
-            double d = Math.hypot(other.getX() - pos.getX(), other.getZ() - pos.getZ());
-            if (d < 96.0) {
+            if (distance(other, pos) < 96.0) {
                 return;
             }
-            if (d < best) {
-                best = d;
-                nearest = other;
-            }
         }
+        villages.stream()
+                .filter(other -> distance(other, pos) < 900.0)
+                .sorted(Comparator.comparingDouble((BlockPos other) -> distance(other, pos)))
+                .limit(2)
+                .forEach(other -> roads.add(new Road(other, pos)));
         villages.add(pos);
-        if (nearest != null) {
-            roads.add(new Road(nearest, pos));
-        }
         markDirty();
+    }
+
+    private static double distance(BlockPos a, BlockPos b) {
+        return Math.hypot(a.getX() - b.getX(), a.getZ() - b.getZ());
     }
 
     private static RoadState read(NbtCompound nbt) {
@@ -53,6 +53,11 @@ final class RoadState extends PersistentState {
                 road.builtChunks.add(chunk);
             }
             road.innDone = c.getBoolean("inn");
+            road.status = c.getInt("status");
+            road.bend = c.getInt("bend");
+            if (c.contains("innPos")) {
+                road.inn = BlockPos.fromLong(c.getLong("innPos"));
+            }
             state.roads.add(road);
         }
         return state;
@@ -68,6 +73,11 @@ final class RoadState extends PersistentState {
             c.putLong("b", road.b.asLong());
             c.putLongArray("chunks", road.builtChunks.stream().mapToLong(Long::longValue).toArray());
             c.putBoolean("inn", road.innDone);
+            c.putInt("status", road.status);
+            c.putInt("bend", road.bend);
+            if (road.inn != null) {
+                c.putLong("innPos", road.inn.asLong());
+            }
             list.add(c);
         }
         nbt.put("roads", list);

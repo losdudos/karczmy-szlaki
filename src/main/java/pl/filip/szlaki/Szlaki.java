@@ -51,6 +51,9 @@ public final class Szlaki implements ModInitializer {
                 }
             }
         }
+        if (ticks % 2 == 0) {
+            Builder.checkSomeRoad(world, state);
+        }
         if (ticks % 4 == 0) {
             Builder.buildSomeRoad(world, state);
         }
@@ -63,10 +66,10 @@ public final class Szlaki implements ModInitializer {
         RoadState state = RoadState.get(source.getServer().getOverworld());
         source.sendFeedback(() -> Text.literal("Wioski: " + state.villages.size() + ", drogi: " + state.roads.size()), false);
         for (Road road : state.roads) {
-            double[] mid = road.point(0.5);
-            String line = String.format("%d %d -> %d %d (%d m), środek: %d %d",
-                    road.a.getX(), road.a.getZ(), road.b.getX(), road.b.getZ(),
-                    (int) road.length(), (int) mid[0], (int) mid[1]);
+            String status = road.status == Road.OK ? "gotowa" : road.status == Road.REJECTED ? "brak przejścia (woda)" : "sprawdzam";
+            String inn = road.inn == null ? "" : ", karczma: " + road.inn.getX() + " " + road.inn.getZ();
+            String line = String.format("%d %d -> %d %d (%d m): %s%s",
+                    road.a.getX(), road.a.getZ(), road.b.getX(), road.b.getZ(), (int) road.length(), status, inn);
             source.sendFeedback(() -> Text.literal(line), false);
         }
         return state.roads.size();

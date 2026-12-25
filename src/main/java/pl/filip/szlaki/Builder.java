@@ -15,6 +15,8 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Vec3i;
 import net.minecraft.world.Heightmap;
 import net.minecraft.world.biome.Biome;
+import net.minecraft.world.gen.chunk.ChunkGenerator;
+import net.minecraft.world.gen.noise.NoiseConfig;
 
 import java.util.Optional;
 
@@ -24,7 +26,10 @@ final class Builder {
             "las", "dzungla", "bagna", "wisnia", "badlands"};
     /** Tyle bloków od środka wioski droga się kończy, żeby nie wchodzić w budynki. */
     private static final double VILLAGE_MARGIN = 40.0;
-    private static final double INN_MIN_ROAD = 400.0;
+    private static final double INN_MIN_ROAD = 300.0;
+    private static final int LANTERN_EVERY = 24;
+    private static final int MAX_BRIDGE = 10;
+    private static final int[] BENDS = {0, 40, -40, 80, -80, 130, -130};
 
     private Builder() {
     }
@@ -33,11 +38,62 @@ final class Builder {
         return world.getChunkManager().isChunkLoaded(chunkX, chunkZ);
     }
 
-    /** Buduje najwyżej jeden chunk jednej drogi. Zwraca true, gdy coś zbudowano. */
-    static boolean buildSomeRoad(ServerWorld world, RoadState state) {
+    /**
+     * Sprawdza po kawałku, czy trasą da się przejść lądem (woda najwyżej na MAX_BRIDGE bloków).
+     * Korzysta z generatora terenu, więc nie trzeba ładować chunków.
+     */
+    static void checkSomeRoad(ServerWorld world, RoadState state) {
+        for (Road road : state.roads) {
+            if (road.status != Road.CHECKING) {
+                continue;
+            }
+            ChunkGenerator generator = world.getChunkManager().getChunkGenerator();
+            NoiseConfig noise = world.getChunkManager().getNoiseConfig();
+            int length = (int) road.length();
+            for (int i = 0; i < 12; i++) {
+                if (road.checkAt > length) {
+                    road.status = Road.OK;
+                    state.markDirty();
+                    return;
+                }
+                double[] p = road.point(road.checkAt / (double) length);
+                int x = (int) Math.floor(p[0]);
+                int z = (int) Math.floor(p[1]);
+                int surface = generator.getHeight(x, z, Heightmap.Type.WORLD_SURFACE_WG, world, noise);
+                int floor = generator.getHeight(x, z, Heightmap.Type.OCEAN_FLOOR_WG, world, noise);
+                road.waterRun = surface > floor ? road.waterRun + 2 : 0;
+                road.checkAt += 2;
+                if (road.waterRun > MAX_BRIDGE) {
+                    nextVariant(road, state);
+                    return;
+                }
+            }
+            return;
+        }
+    }
+
+    private static void nextVariant(Road road, RoadState state) {
+        road.checkAt = 0;
+        road.waterRun = 0;
+        road.checkVariant++;
+        // Zbyt mocne wygięcie krótkiej drogi wygląda źle, więc je pomijamy.
+        while (road.checkVariant < BENDS.length && Math.abs(BENDS[road.checkVariant]) > road.length() / 5) {
+            road.checkVariant++;
+        }
+        if (road.checkVariant < BENDS.length) {
+            road.bend = BENDS[road.checkVariant];
+        } else {
+            road.status = Road.REJECTED;
+            road.bend = 0;
+        }
+        state.markDirty();
+    }
+
+    /** Buduje najwyżej jeden chunk jednej drogi. */
+    static void buildSomeRoad(ServerWorld world, RoadState state) {
         for (Road road : state.roads) {
             double len = road.length();
-            if (len <= VILLAGE_MARGIN * 2) {
+            if (road.status != Road.OK || len <= VILLAGE_MARGIN * 2) {
                 continue;
             }
             double start = VILLAGE_MARGIN / len;
@@ -53,10 +109,9 @@ final class Builder {
                 buildChunk(world, road, cx, cz, start, step);
                 road.builtChunks.add(key);
                 state.markDirty();
-                return true;
+                return;
             }
         }
-        return false;
     }
 
     private static boolean neighboursLoaded(ServerWorld world, int cx, int cz, int radius) {
@@ -72,43 +127,45 @@ final class Builder {
 
     private static void buildChunk(ServerWorld world, Road road, int cx, int cz, double start, double step) {
         double[] n = road.normal();
+        double len = road.length();
         for (double t = start; t <= 1.0 - start; t += step) {
             double[] p = road.point(t);
             if ((((int) Math.floor(p[0])) >> 4) != cx || (((int) Math.floor(p[1])) >> 4) != cz) {
                 continue;
             }
-            for (int w = -1; w <= 1; w++) {
+            for (int w = 0; w <= 1; w++) {
                 placeColumn(world, (int) Math.floor(p[0] + n[0] * w), (int) Math.floor(p[1] + n[1] * w));
+            }
+        }
+        for (double d = VILLAGE_MARGIN; d <= len - VILLAGE_MARGIN; d += LANTERN_EVERY) {
+            double[] p = road.point(d / len);
+            if ((((int) Math.floor(p[0])) >> 4) == cx && (((int) Math.floor(p[1])) >> 4) == cz) {
+                placeLantern(world, (int) Math.floor(p[0] - n[0] * 2), (int) Math.floor(p[1] - n[1] * 2));
             }
         }
     }
 
-    private static void placeColumn(ServerWorld world, int x, int z) {
-        int y = world.getTopY(Heightmap.Type.MOTION_BLOCKING_NO_LEAVES, x, z) - 1;
-        BlockPos pos = new BlockPos(x, y, z);
-        BlockState ground = world.getBlockState(pos);
+    /** Najwyższy blok gruntu (bez liści i roślin). */
+    private static BlockPos ground(ServerWorld world, int x, int z) {
+        BlockPos pos = new BlockPos(x, world.getTopY(Heightmap.Type.MOTION_BLOCKING_NO_LEAVES, x, z) - 1, z);
+        BlockState state = world.getBlockState(pos);
+        while (pos.getY() > world.getBottomY() && state.getFluidState().isEmpty()
+                && (state.isAir() || state.isReplaceable() || state.isIn(BlockTags.LEAVES))) {
+            pos = pos.down();
+            state = world.getBlockState(pos);
+        }
+        return pos;
+    }
 
-        if (!ground.getFluidState().isEmpty()) {
-            // Przez rzeki i jeziora idzie kładka, przez morze nie.
-            if (!world.getBiome(pos).isIn(BiomeTags.IS_OCEAN)) {
-                world.setBlockState(pos.up(), Blocks.SPRUCE_SLAB.getDefaultState(), 2);
-            }
+    private static void placeColumn(ServerWorld world, int x, int z) {
+        BlockPos pos = ground(world, x, z);
+        BlockState state = world.getBlockState(pos);
+        if (!state.getFluidState().isEmpty()) {
+            world.setBlockState(pos.up(), Blocks.SPRUCE_SLAB.getDefaultState(), 2);
             return;
         }
-        while (y > world.getBottomY() && (ground.isAir() || ground.isReplaceable() || ground.isIn(BlockTags.LEAVES))) {
-            pos = pos.down();
-            y--;
-            ground = world.getBlockState(pos);
-        }
-        if (!isNatural(ground)) {
+        if (!isNatural(state)) {
             return; // pnie drzew, domy i inne budowle zostają nietknięte
-        }
-        int roll = Math.floorMod(x * 31 + z * 17, 10);
-        BlockState road = roll < 6 ? Blocks.DIRT_PATH.getDefaultState()
-                : roll < 8 ? Blocks.GRAVEL.getDefaultState()
-                : Blocks.COARSE_DIRT.getDefaultState();
-        if (ground.isIn(BlockTags.SAND)) {
-            road = Blocks.SMOOTH_SANDSTONE.getDefaultState();
         }
         for (int up = 1; up <= 3; up++) {
             BlockState above = world.getBlockState(pos.up(up));
@@ -116,7 +173,16 @@ final class Builder {
                 world.setBlockState(pos.up(up), Blocks.AIR.getDefaultState(), 2);
             }
         }
-        world.setBlockState(pos, road, 2);
+        world.setBlockState(pos, Blocks.GRAVEL.getDefaultState(), 2);
+    }
+
+    private static void placeLantern(ServerWorld world, int x, int z) {
+        BlockPos pos = ground(world, x, z);
+        if (!isNatural(world.getBlockState(pos)) || !world.getBlockState(pos.up(2)).isReplaceable()) {
+            return;
+        }
+        world.setBlockState(pos.up(), Blocks.SPRUCE_FENCE.getDefaultState(), 2);
+        world.setBlockState(pos.up(2), Blocks.LANTERN.getDefaultState(), 2);
     }
 
     private static boolean isNatural(BlockState s) {
@@ -125,25 +191,25 @@ final class Builder {
                 || s.isOf(Blocks.SANDSTONE) || s.isOf(Blocks.RED_SANDSTONE);
     }
 
-    /** Stawia najwyżej jedną karczmę przy długiej drodze. */
+    /** Stawia najwyżej jedną karczmę przy długiej drodze; próbuje kilku miejsc po obu stronach. */
     static void buildSomeInn(ServerWorld world, RoadState state) {
         for (Road road : state.roads) {
-            if (road.innDone || road.length() < INN_MIN_ROAD) {
+            if (road.status != Road.OK || road.innDone || road.length() < INN_MIN_ROAD) {
                 continue;
             }
-            double[] mid = road.point(0.5);
-            int mx = (int) mid[0];
-            int mz = (int) mid[1];
-            if (!neighboursLoaded(world, mx >> 4, mz >> 4, 4)) {
-                continue;
+            for (double t : new double[]{0.5, 0.4, 0.6, 0.3, 0.7}) {
+                double[] p = road.point(t);
+                int x = (int) p[0];
+                int z = (int) p[1];
+                if (!neighboursLoaded(world, x >> 4, z >> 4, 4)) {
+                    continue;
+                }
+                if (tryInn(world, road, x, z, 1) || tryInn(world, road, x, z, -1)) {
+                    road.innDone = true;
+                    state.markDirty();
+                    return;
+                }
             }
-            // Najpierw jedna strona drogi, potem druga.
-            if (!tryInn(world, road, mx, mz, 1)) {
-                tryInn(world, road, mx, mz, -1);
-            }
-            road.innDone = true;
-            state.markDirty();
-            return;
         }
     }
 
@@ -191,7 +257,7 @@ final class Builder {
                 high = Math.max(high, h);
             }
         }
-        if (high - low > 7) {
+        if (high - low > 9) {
             return false;
         }
 
@@ -207,6 +273,7 @@ final class Builder {
 
         StructurePlacementData data = new StructurePlacementData().setRotation(rotation);
         template.place(world, origin, origin, data, world.getRandom(), 2);
+        road.inn = new BlockPos(centerX, y, centerZ);
         Szlaki.LOG.info("Karczma przy trasie ({}) w {}", kind, origin.toShortString());
         return true;
     }
