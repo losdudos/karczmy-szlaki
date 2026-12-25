@@ -65,6 +65,9 @@ public final class Szlaki implements ModInitializer {
         if (ticks % 4 == 0) {
             Builder.buildSomeRoad(world, state);
         }
+        if (ticks % 40 == 5) {
+            Workshops.stir(world);
+        }
         if (ticks % 20 == 10) {
             Workshops.tryBuild(world, state, workshopAttempt++);
         }

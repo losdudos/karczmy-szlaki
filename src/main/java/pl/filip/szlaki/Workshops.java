@@ -3,6 +3,9 @@ package pl.filip.szlaki;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents;
 import net.minecraft.block.BlockState;
 import net.minecraft.entity.passive.VillagerEntity;
+import net.minecraft.entity.ai.NoPenaltyTargeting;
+import net.minecraft.server.network.ServerPlayerEntity;
+import net.minecraft.util.math.Vec3d;
 import net.minecraft.block.Blocks;
 import net.minecraft.registry.RegistryKeys;
 import net.minecraft.registry.tag.BlockTags;
@@ -42,6 +45,25 @@ final class Workshops {
                 villager.setAiDisabled(false);
             }
         });
+    }
+
+    /** Mieszkańcy budynków: włącza AI i co jakiś czas każe się przejść po domu. */
+    static void stir(ServerWorld world) {
+        for (ServerPlayerEntity player : world.getPlayers()) {
+            for (VillagerEntity villager : world.getEntitiesByClass(VillagerEntity.class,
+                    player.getBoundingBox().expand(64), v -> v.isInvulnerable() && v.getCustomName() != null
+                            && NAMES.contains(v.getCustomName().getString()))) {
+                villager.setAiDisabled(false);
+                if (villager.isSleeping() || villager.getCustomer() != null || !villager.getNavigation().isIdle()
+                        || world.getRandom().nextInt(3) != 0) {
+                    continue;
+                }
+                Vec3d target = NoPenaltyTargeting.find(villager, 6, 2);
+                if (target != null) {
+                    villager.getNavigation().startMovingTo(target.x, target.y, target.z, 0.5);
+                }
+            }
+        }
     }
 
     /** Sprawdza jedną parę (wioska, rodzaj budynku) i w miarę możliwości stawia budynek. */

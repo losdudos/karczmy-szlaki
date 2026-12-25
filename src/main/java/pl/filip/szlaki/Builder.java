@@ -49,9 +49,19 @@ final class Builder {
             if (road.finder == null) {
                 ChunkGenerator generator = world.getChunkManager().getChunkGenerator();
                 NoiseConfig noise = world.getChunkManager().getNoiseConfig();
-                road.finder = new RouteFinder(road.a.getX(), road.a.getZ(), road.b.getX(), road.b.getZ(),
-                        (x, z) -> generator.getHeight(x, z, Heightmap.Type.WORLD_SURFACE_WG, world, noise)
-                                > generator.getHeight(x, z, Heightmap.Type.OCEAN_FLOOR_WG, world, noise));
+                RouteFinder.Terrain terrain = new RouteFinder.Terrain() {
+                    @Override
+                    public boolean isWater(int x, int z) {
+                        return generator.getHeight(x, z, Heightmap.Type.WORLD_SURFACE_WG, world, noise)
+                                > height(x, z);
+                    }
+
+                    @Override
+                    public int height(int x, int z) {
+                        return generator.getHeight(x, z, Heightmap.Type.OCEAN_FLOOR_WG, world, noise);
+                    }
+                };
+                road.finder = new RouteFinder(road.a.getX(), road.a.getZ(), road.b.getX(), road.b.getZ(), terrain);
             }
             road.finder.work(5_000_000L);
             if (road.finder.done()) {
