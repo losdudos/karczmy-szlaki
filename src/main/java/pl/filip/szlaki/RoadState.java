@@ -26,20 +26,27 @@ final class RoadState extends PersistentState {
         return world.getPersistentStateManager().getOrCreate(RoadState::read, RoadState::new, "karczmy_szlaki3");
     }
 
-    /** Dodaje wioskę i prowadzi drogi do (najwyżej) dwóch najbliższych znanych. */
+    /** Dodaje wioskę i prowadzi drogi do najbliższych znanych. */
     void addVillage(BlockPos pos) {
         for (BlockPos other : villages) {
             if (distance(other, pos) < 96.0) {
                 return;
             }
         }
-        villages.stream()
-                .filter(other -> distance(other, pos) < 900.0)
-                .sorted(Comparator.comparingDouble((BlockPos other) -> distance(other, pos)))
-                .limit(2)
-                .forEach(other -> roads.add(new Road(other, pos)));
         villages.add(pos);
+        link(pos);
         markDirty();
+    }
+
+    /** Łączy wioskę z maksymalnie trzema najbliższymi (do 1600 bloków), bez powtórek. */
+    private void link(BlockPos pos) {
+        villages.stream()
+                .filter(other -> !other.equals(pos) && distance(other, pos) < 1600.0)
+                .sorted(Comparator.comparingDouble((BlockPos other) -> distance(other, pos)))
+                .limit(3)
+                .filter(other -> roads.stream().noneMatch(r ->
+                        (r.a.equals(pos) && r.b.equals(other)) || (r.a.equals(other) && r.b.equals(pos))))
+                .forEach(other -> roads.add(new Road(other, pos)));
     }
 
     private static double distance(BlockPos a, BlockPos b) {
@@ -60,12 +67,19 @@ final class RoadState extends PersistentState {
             }
             road.innDone = c.getBoolean("inn");
             road.status = c.getInt("status");
-            road.bend = c.getInt("bend");
+            // Drogi bez zapisanego przebiegu (starsze wersje) szukamy od nowa.
+            int[] path = c.getIntArray("path");
+            if (path.length >= 4) {
+                road.setPath(path);
+            } else {
+                road.status = Road.CHECKING;
+            }
             if (c.contains("innPos")) {
                 road.inn = BlockPos.fromLong(c.getLong("innPos"));
             }
             state.roads.add(road);
         }
+        state.villages.forEach(state::link);
         long[] keys = nbt.getLongArray("wsVillages");
         int[] masks = nbt.getIntArray("wsMasks");
         for (int i = 0; i < Math.min(keys.length, masks.length); i++) {
@@ -89,7 +103,7 @@ final class RoadState extends PersistentState {
             c.putLongArray("chunks", road.builtChunks.stream().mapToLong(Long::longValue).toArray());
             c.putBoolean("inn", road.innDone);
             c.putInt("status", road.status);
-            c.putInt("bend", road.bend);
+            c.putIntArray("path", road.path());
             if (road.inn != null) {
                 c.putLong("innPos", road.inn.asLong());
             }

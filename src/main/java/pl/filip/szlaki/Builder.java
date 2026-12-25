@@ -29,8 +29,6 @@ final class Builder {
     private static final double VILLAGE_MARGIN = 40.0;
     private static final double INN_MIN_ROAD = 300.0;
     private static final int LANTERN_EVERY = 24;
-    private static final int MAX_BRIDGE = 30;
-    private static final int[] BENDS = {0, 30, -30, 60, -60, 100, -100, 150, -150};
     private static final double INN_SPACING = 800.0;
 
     private Builder() {
@@ -40,55 +38,32 @@ final class Builder {
         return world.getChunkManager().isChunkLoaded(chunkX, chunkZ);
     }
 
-    /**
-     * Sprawdza po kawałku, czy trasą da się przejść lądem (woda najwyżej na MAX_BRIDGE bloków).
-     * Korzysta z generatora terenu, więc nie trzeba ładować chunków.
-     */
+    /** Szuka trasy dla jednej drogi (porcja do 3 ms). Teren liczy generator, bez ładowania chunków. */
     static void checkSomeRoad(ServerWorld world, RoadState state) {
         for (Road road : state.roads) {
             if (road.status != Road.CHECKING) {
                 continue;
             }
-            ChunkGenerator generator = world.getChunkManager().getChunkGenerator();
-            NoiseConfig noise = world.getChunkManager().getNoiseConfig();
-            int length = (int) road.length();
-            for (int i = 0; i < 12; i++) {
-                if (road.checkAt > length) {
+            if (road.finder == null) {
+                ChunkGenerator generator = world.getChunkManager().getChunkGenerator();
+                NoiseConfig noise = world.getChunkManager().getNoiseConfig();
+                road.finder = new RouteFinder(road.a.getX(), road.a.getZ(), road.b.getX(), road.b.getZ(),
+                        (x, z) -> generator.getHeight(x, z, Heightmap.Type.WORLD_SURFACE_WG, world, noise)
+                                > generator.getHeight(x, z, Heightmap.Type.OCEAN_FLOOR_WG, world, noise));
+            }
+            road.finder.work(3_000_000L);
+            if (road.finder.done()) {
+                if (road.finder.path() == null) {
+                    road.status = Road.REJECTED;
+                } else {
+                    road.setPath(road.finder.path());
                     road.status = Road.OK;
-                    state.markDirty();
-                    return;
                 }
-                double[] p = road.point(road.checkAt / (double) length);
-                int x = (int) Math.floor(p[0]);
-                int z = (int) Math.floor(p[1]);
-                int surface = generator.getHeight(x, z, Heightmap.Type.WORLD_SURFACE_WG, world, noise);
-                int floor = generator.getHeight(x, z, Heightmap.Type.OCEAN_FLOOR_WG, world, noise);
-                road.waterRun = surface > floor ? road.waterRun + 2 : 0;
-                road.checkAt += 2;
-                if (road.waterRun > MAX_BRIDGE) {
-                    nextVariant(road, state);
-                    return;
-                }
+                road.finder = null;
+                state.markDirty();
             }
             return;
         }
-    }
-
-    private static void nextVariant(Road road, RoadState state) {
-        road.checkAt = 0;
-        road.waterRun = 0;
-        road.checkVariant++;
-        // Zbyt mocne wygięcie krótkiej drogi wygląda źle, więc je pomijamy.
-        while (road.checkVariant < BENDS.length && Math.abs(BENDS[road.checkVariant]) > road.length() / 5) {
-            road.checkVariant++;
-        }
-        if (road.checkVariant < BENDS.length) {
-            road.bend = BENDS[road.checkVariant];
-        } else {
-            road.status = Road.REJECTED;
-            road.bend = 0;
-        }
-        state.markDirty();
     }
 
     /** Buduje najwyżej jeden chunk jednej drogi. */
@@ -128,13 +103,13 @@ final class Builder {
     }
 
     private static void buildChunk(ServerWorld world, Road road, int cx, int cz, double start, double step) {
-        double[] n = road.normal();
         double len = road.length();
         for (double t = start; t <= 1.0 - start; t += step) {
             double[] p = road.point(t);
             if ((((int) Math.floor(p[0])) >> 4) != cx || (((int) Math.floor(p[1])) >> 4) != cz) {
                 continue;
             }
+            double[] n = road.normal(t);
             for (int w = 0; w <= 1; w++) {
                 placeColumn(world, (int) Math.floor(p[0] + n[0] * w), (int) Math.floor(p[1] + n[1] * w));
             }
@@ -142,6 +117,7 @@ final class Builder {
         for (double d = VILLAGE_MARGIN; d <= len - VILLAGE_MARGIN; d += LANTERN_EVERY) {
             double[] p = road.point(d / len);
             if ((((int) Math.floor(p[0])) >> 4) == cx && (((int) Math.floor(p[1])) >> 4) == cz) {
+                double[] n = road.normal(d / len);
                 placeLantern(world, (int) Math.floor(p[0] - n[0] * 2), (int) Math.floor(p[1] - n[1] * 2));
             }
         }
@@ -162,7 +138,7 @@ final class Builder {
     private static void placeColumn(ServerWorld world, int x, int z) {
         BlockPos pos = ground(world, x, z);
         BlockState state = world.getBlockState(pos);
-        if (!state.getFluidState().isEmpty()) {
+        if (!state.getFluidState().isEmpty() || state.isIn(BlockTags.ICE)) {
             world.setBlockState(pos.up(), Blocks.SPRUCE_SLAB.getDefaultState(), 2);
             return;
         }
@@ -211,7 +187,8 @@ final class Builder {
                 if (!neighboursLoaded(world, x >> 4, z >> 4, 4)) {
                     continue;
                 }
-                if (tryInn(world, road, x, z, 1) || tryInn(world, road, x, z, -1)) {
+                double[] n = road.normal(t);
+                if (tryInn(world, x, z, n, 1, road) || tryInn(world, x, z, n, -1, road)) {
                     road.innDone = true;
                     state.markDirty();
                     return;
@@ -233,8 +210,7 @@ final class Builder {
         return found != null && Math.hypot(found.getX() - p[0], found.getZ() - p[1]) < INN_SPACING;
     }
 
-    private static boolean tryInn(ServerWorld world, Road road, int mx, int mz, int side) {
-        double[] n = road.normal();
+    private static boolean tryInn(ServerWorld world, int mx, int mz, double[] n, int side, Road road) {
         BlockPos probe = new BlockPos(mx, world.getTopY(Heightmap.Type.WORLD_SURFACE, mx, mz), mz);
         String kind = innFor(world, probe);
         Optional<StructureTemplate> found = world.getStructureTemplateManager()

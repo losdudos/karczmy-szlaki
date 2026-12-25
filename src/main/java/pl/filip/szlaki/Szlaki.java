@@ -8,6 +8,9 @@ import net.minecraft.server.command.CommandManager;
 import net.minecraft.server.command.ServerCommandSource;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
+import net.minecraft.text.ClickEvent;
+import net.minecraft.util.Formatting;
+import net.minecraft.world.Heightmap;
 import net.minecraft.text.Text;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
@@ -52,9 +55,7 @@ public final class Szlaki implements ModInitializer {
                 }
             }
         }
-        if (ticks % 2 == 0) {
-            Builder.checkSomeRoad(world, state);
-        }
+        Builder.checkSomeRoad(world, state);
         if (ticks % 4 == 0) {
             Builder.buildSomeRoad(world, state);
         }
@@ -70,12 +71,26 @@ public final class Szlaki implements ModInitializer {
         RoadState state = RoadState.get(source.getServer().getOverworld());
         source.sendFeedback(() -> Text.literal("Wioski: " + state.villages.size() + ", drogi: " + state.roads.size()), false);
         for (Road road : state.roads) {
-            String status = road.status == Road.OK ? "gotowa" : road.status == Road.REJECTED ? "brak przejścia (woda)" : "sprawdzam";
+            String status = road.status == Road.OK ? "gotowa" : road.status == Road.REJECTED ? "brak przejścia (woda)" : "szukam trasy";
             String inn = road.inn == null ? "" : ", karczma: " + road.inn.getX() + " " + road.inn.getZ();
-            String line = String.format("%d %d -> %d %d (%d m): %s%s",
-                    road.a.getX(), road.a.getZ(), road.b.getX(), road.b.getZ(), (int) road.length(), status, inn)
-                    + ", zbudowane odcinki: " + road.builtChunks.size();
-            source.sendFeedback(() -> Text.literal(line), false);
+            String line = String.format("%d %d -> %d %d (%d m): %s%s, odcinki: %d",
+                    road.a.getX(), road.a.getZ(), road.b.getX(), road.b.getZ(), (int) road.length(), status, inn,
+                    road.builtChunks.size());
+            if (road.status != Road.OK) {
+                source.sendFeedback(() -> Text.literal(line), false);
+                continue;
+            }
+            // Kliknięcie teleportuje na drogę, kawałek za pierwszą wioską.
+            double[] p = road.point(Math.min(0.5, 80.0 / road.length()));
+            ServerWorld world = source.getServer().getOverworld();
+            int x = (int) Math.floor(p[0]);
+            int z = (int) Math.floor(p[1]);
+            int y = world.getChunkManager().getChunkGenerator().getHeight(x, z, Heightmap.Type.WORLD_SURFACE_WG,
+                    world, world.getChunkManager().getNoiseConfig()) + 8;
+            String command = "/tp @s " + x + " " + y + " " + z;
+            source.sendFeedback(() -> Text.literal(line + "  [TELEPORT]").styled(style -> style
+                    .withColor(Formatting.GREEN)
+                    .withClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, command))), false);
         }
         for (String workshop : state.workshops) {
             source.sendFeedback(() -> Text.literal(workshop), false);
