@@ -66,6 +66,25 @@ final class RoadState extends PersistentState {
                 road.builtChunks.add(chunk);
             }
             road.innDone = c.getBoolean("inn");
+            NbtList gaps = c.getList("canyons", NbtElement.COMPOUND_TYPE);
+            for (int k = 0; k < gaps.size(); k++) {
+                NbtCompound g = gaps.getCompound(k);
+                Bridges.Bridge b = new Bridges.Bridge();
+                b.canyon = true;
+                b.from = g.getDouble("from");
+                b.to = g.getDouble("to");
+                b.x0 = g.getDouble("x0");
+                b.z0 = g.getDouble("z0");
+                b.x1 = g.getDouble("x1");
+                b.z1 = g.getDouble("z1");
+                b.level = g.getInt("y0");
+                b.endLevel = g.getInt("y1");
+                road.canyons.add(b);
+            }
+            // Starsze drogi przechodzimy jeszcze raz, żeby dostały mosty nad wąwozami.
+            if (nbt.getInt("v") < 3) {
+                road.builtChunks.clear();
+            }
             road.status = c.getInt("status");
             // Drogi bez zapisanego przebiegu (starsze wersje) szukamy od nowa.
             int[] path = c.getIntArray("path");
@@ -106,6 +125,20 @@ final class RoadState extends PersistentState {
             c.putLong("b", road.b.asLong());
             c.putLongArray("chunks", road.builtChunks.stream().mapToLong(Long::longValue).toArray());
             c.putBoolean("inn", road.innDone);
+            NbtList gaps = new NbtList();
+            for (Bridges.Bridge b : road.canyons) {
+                NbtCompound g = new NbtCompound();
+                g.putDouble("from", b.from);
+                g.putDouble("to", b.to);
+                g.putDouble("x0", b.x0);
+                g.putDouble("z0", b.z0);
+                g.putDouble("x1", b.x1);
+                g.putDouble("z1", b.z1);
+                g.putInt("y0", b.level);
+                g.putInt("y1", b.endLevel);
+                gaps.add(g);
+            }
+            c.put("canyons", gaps);
             c.putInt("status", road.status);
             c.putIntArray("path", road.path());
             if (road.inn != null) {
@@ -114,7 +147,7 @@ final class RoadState extends PersistentState {
             list.add(c);
         }
         nbt.put("roads", list);
-        nbt.putInt("v", 2);
+        nbt.putInt("v", 3);
         long[] keys = workshopMask.keySet().stream().mapToLong(Long::longValue).toArray();
         int[] masks = new int[keys.length];
         for (int i = 0; i < keys.length; i++) {

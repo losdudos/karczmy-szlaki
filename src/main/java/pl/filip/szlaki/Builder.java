@@ -20,6 +20,7 @@ import net.minecraft.world.gen.noise.NoiseConfig;
 import net.minecraft.world.gen.structure.Structure;
 
 import java.util.Arrays;
+import java.util.List;
 import java.util.Optional;
 
 /** Stawia kawałki dróg i karczmy przy trasach, tylko w załadowanych chunkach. */
@@ -76,6 +77,7 @@ final class Builder {
             }
             if (road.bridges == null) {
                 road.bridges = Bridges.find(world, road);
+                road.bridges.addAll(road.canyons);
             }
             for (int i = 0; i < road.bridges.size(); i++) {
                 Bridges.Bridge bridge = road.bridges.get(i);
@@ -95,6 +97,27 @@ final class Builder {
                 int cz = ((int) Math.floor(p[1])) >> 4;
                 long key = (((long) cx) << 32) | (cz & 0xffffffffL);
                 if (road.builtChunks.contains(key) || !neighboursLoaded(world, cx, cz, 1)) {
+                    continue;
+                }
+                List<Bridges.Bridge> gaps = Bridges.canyons(world, road, t * len, t * len + 24);
+                if (gaps == null) {
+                    continue;   // poczekaj, aż okolica się załaduje
+                }
+                boolean waiting = false;
+                for (Bridges.Bridge gap : gaps) {
+                    if (road.bridges.stream().anyMatch(b -> gap.from < b.to && gap.to > b.from)) {
+                        continue;
+                    }
+                    if (!Bridges.loaded(world, gap)) {
+                        waiting = true;
+                        continue;
+                    }
+                    Bridges.build(world, gap);
+                    road.bridges.add(gap);
+                    road.canyons.add(gap);
+                    state.markDirty();
+                }
+                if (waiting) {
                     continue;
                 }
                 buildChunk(world, road, cx, cz, start, step);
@@ -314,7 +337,7 @@ final class Builder {
     }
 
     /** Wysokość gruntu: pomija liście, rośliny i pnie drzew. */
-    private static int soilHeight(ServerWorld world, int x, int z) {
+    static int soilHeight(ServerWorld world, int x, int z) {
         BlockPos pos = ground(world, x, z);
         while (pos.getY() > world.getBottomY() && world.getBlockState(pos).isIn(BlockTags.LOGS)) {
             pos = pos.down();

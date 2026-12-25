@@ -1,7 +1,7 @@
 plugins {
     id 'fabric-loom' version '1.10-SNAPSHOT'
 }
-version = '0.8.0'
+version = '0.9.0'
 group = 'pl.filip'
 
 dependencies {

@@ -22,7 +22,9 @@ final class Bridges {
     static final class Bridge {
         double from, to;
         double x0, z0, x1, z1;
-        int level;
+        int level;              // poziom wody albo (dla kanionu) brzeg początkowy
+        int endLevel;           // brzeg końcowy
+        boolean canyon;
 
         double length() {
             return Math.hypot(x1 - x0, z1 - z0);
@@ -69,9 +71,70 @@ final class Bridges {
             b.z1 = q[1];
             b.level = generator.getHeight((int) Math.floor(mid[0]), (int) Math.floor(mid[1]),
                     Heightmap.Type.WORLD_SURFACE_WG, world, noise);
+            b.endLevel = b.level;
             bridges.add(b);
         }
         return bridges;
+    }
+
+    /**
+     * Szuka wąwozów w prawdziwym terenie (generator ich nie widzi) w oknie drogi [start, end].
+     * Zwraca null, gdy część okna nie jest jeszcze załadowana.
+     */
+    static List<Bridge> canyons(ServerWorld world, Road road, double start, double end) {
+        double len = road.length();
+        double from = Math.max(0, start - 96);
+        double to = Math.min(len, end + 96);
+        int n = (int) ((to - from) / 2.0) + 1;
+        int[] h = new int[n];
+        for (int i = 0; i < n; i++) {
+            double[] p = road.point((from + 2.0 * i) / len);
+            int x = (int) Math.floor(p[0]);
+            int z = (int) Math.floor(p[1]);
+            if (!Builder.loaded(world, x >> 4, z >> 4)) {
+                return null;
+            }
+            h[i] = Builder.soilHeight(world, x, z) + 1;
+        }
+        List<Bridge> found = new ArrayList<>();
+        for (int i = 0; i < n - 2; i++) {
+            int lowest = h[i];
+            for (int k = i + 1; k <= Math.min(n - 1, i + 4); k++) {
+                lowest = Math.min(lowest, h[k]);
+            }
+            if (h[i] - lowest < 6) {
+                continue;
+            }
+            int rim = i;
+            while (rim + 2 < n && h[rim + 1] >= h[rim] - 1) {
+                rim++;
+            }
+            int other = -1;
+            for (int k = rim + 2; k <= Math.min(n - 1, rim + 48); k++) {
+                if (h[k] >= h[rim] - 3) {
+                    other = k;
+                    break;
+                }
+            }
+            if (other < 0) {
+                continue;
+            }
+            Bridge b = new Bridge();
+            b.canyon = true;
+            b.from = Math.max(0, from + 2.0 * rim - 1);
+            b.to = Math.min(len, from + 2.0 * other + 1);
+            double[] p = road.point(b.from / len);
+            double[] q = road.point(b.to / len);
+            b.x0 = p[0];
+            b.z0 = p[1];
+            b.x1 = q[0];
+            b.z1 = q[1];
+            b.level = h[rim];
+            b.endLevel = h[other];
+            found.add(b);
+            i = other;
+        }
+        return found;
     }
 
     /** Czy wszystkie chunki pod mostem są załadowane. */
@@ -99,7 +162,7 @@ final class Bridges {
         }
         double ux = (b.x1 - b.x0) / len;
         double uz = (b.z1 - b.z0) / len;
-        double rise = Math.min(5.0, len / 7.0);
+        double rise = b.canyon ? Math.min(2.0, len / 20.0) : Math.min(5.0, len / 7.0);
         int spans = Math.max(1, (int) Math.round(len / SPAN));
         double span = len / spans;
         int minX = (int) Math.floor(Math.min(b.x0, b.x1) - 3);
@@ -115,21 +178,23 @@ final class Bridges {
                 if (u < 0 || u > len || side > HALF_WIDTH) {
                     continue;
                 }
-                column(world, x, z, b.level, u, side, len, rise, span);
+                column(world, x, z, b, u, side, len, rise, span);
             }
         }
     }
 
-    private static void column(ServerWorld world, int x, int z, int level, double u, double side,
+    private static void column(ServerWorld world, int x, int z, Bridge b, double u, double side,
                                double len, double rise, double span) {
+        double line = b.level + (b.endLevel - b.level) * u / len + (b.canyon ? 0 : 0.5);
         // Wysokość pomostu w połówkach bloku: łagodny łuk, wejście tuż nad wodą.
-        int half = (int) Math.round(2 * (level + 0.5 + rise * Math.sin(Math.PI * u / len)));
+        int half = (int) Math.round(2 * (line + rise * Math.sin(Math.PI * u / len)));
         boolean slab = half % 2 != 0;
         int top = slab ? half / 2 : half / 2 - 1;   // y najwyższego bloku pomostu
         BlockPos deck = new BlockPos(x, top, z);
         if (!free(world.getBlockState(deck))) {
             return;   // brzeg wyższy niż most albo cudza budowla
         }
+        int level = b.canyon ? top - 5 : b.level;   // podstawa łuków
         boolean edge = side > 1.5;
         double phase = (u % span) / span;
         double fromPier = Math.min(phase, 1 - phase) * span;
@@ -138,7 +203,7 @@ final class Bridges {
         // Pod pomostem: filar do dna albo łuk.
         int bottom;
         if (pier) {
-            bottom = top - 24;
+            bottom = top - 64;
         } else {
             bottom = (int) Math.floor(level + (top - level) * Math.sqrt(Math.sin(Math.PI * phase)));
         }
@@ -147,7 +212,7 @@ final class Bridges {
             if (!free(world.getBlockState(pos))) {
                 break;
             }
-            Block block = y <= level ? Blocks.MOSSY_STONE_BRICKS : Blocks.STONE_BRICKS;
+            Block block = !b.canyon && y <= level ? Blocks.MOSSY_STONE_BRICKS : Blocks.STONE_BRICKS;
             world.setBlockState(pos, block.getDefaultState(), 3);
         }
 

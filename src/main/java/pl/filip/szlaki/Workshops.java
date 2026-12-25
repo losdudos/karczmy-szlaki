@@ -1,9 +1,12 @@
 package pl.filip.szlaki;
 
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents;
 import net.minecraft.block.BlockState;
+import net.minecraft.entity.passive.VillagerEntity;
 import net.minecraft.block.Blocks;
 import net.minecraft.registry.RegistryKeys;
 import net.minecraft.registry.tag.BlockTags;
+import net.minecraft.registry.tag.StructureTags;
 import net.minecraft.registry.tag.TagKey;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.structure.StructurePlacementData;
@@ -17,6 +20,7 @@ import net.minecraft.world.gen.chunk.ChunkGenerator;
 import net.minecraft.world.gen.noise.NoiseConfig;
 
 import java.util.Optional;
+import java.util.Set;
 
 /** Budynki specjalne obok wiosek: młyn, przystań rybaka, kopalnia, chata łowcy. */
 final class Workshops {
@@ -25,6 +29,19 @@ final class Workshops {
     private static final int MAX_PER_VILLAGE = 2;
 
     private Workshops() {
+    }
+
+    private static final Set<String> NAMES = Set.of("Młynarz", "Rybak", "Sztygar", "Drwal", "Szklarz",
+            "Tkaczka", "Wędzarz", "Łowca");
+
+    /** Mieszkańcy postawieni przez starsze wersje mieli wyłączone AI. */
+    static void register() {
+        ServerEntityEvents.ENTITY_LOAD.register((entity, world) -> {
+            if (entity instanceof VillagerEntity villager && villager.isAiDisabled() && villager.isInvulnerable()
+                    && villager.getCustomName() != null && NAMES.contains(villager.getCustomName().getString())) {
+                villager.setAiDisabled(false);
+            }
+        });
     }
 
     /** Sprawdza jedną parę (wioska, rodzaj budynku) i w miarę możliwości stawia budynek. */
@@ -116,7 +133,7 @@ final class Workshops {
 
     private static BlockPos placeOnLand(ServerWorld world, StructureTemplate template, BlockPos village) {
         Vec3i size = template.getSize();
-        for (int radius = 72; radius <= 136; radius += 16) {
+        for (int radius = 72; radius <= 168; radius += 16) {
             for (int i = 0; i < 16; i++) {
                 double angle = Math.PI * i / 8;
                 int cx = village.getX() + (int) (radius * Math.cos(angle));
@@ -128,7 +145,10 @@ final class Workshops {
                 int[] far = turn(rotation, size.getX() - 1, size.getZ() - 1);
                 int y = flatGround(world, Math.min(ox, ox + far[0]), Math.min(oz, oz + far[1]),
                         Math.max(ox, ox + far[0]), Math.max(oz, oz + far[1]));
-                if (y != Integer.MIN_VALUE) {
+                if (y != Integer.MIN_VALUE && clearSite(world, Math.min(ox, ox + far[0]), y - 2, Math.min(oz, oz + far[1]),
+                        Math.max(ox, ox + far[0]), y + size.getY(), Math.max(oz, oz + far[1]))) {
+                    fill(world, Math.min(ox, ox + far[0]), Math.min(oz, oz + far[1]),
+                            Math.max(ox, ox + far[0]), Math.max(oz, oz + far[1]), y);
                     BlockPos origin = new BlockPos(ox, y, oz);
                     place(world, template, origin, rotation);
                     return new BlockPos(cx, y, cz);
@@ -157,7 +177,7 @@ final class Workshops {
                 }
                 low = Math.min(low, h);
                 high = Math.max(high, h);
-                if (high - low > 4) {
+                if (high - low > 6) {
                     return Integer.MIN_VALUE;
                 }
             }
@@ -170,7 +190,8 @@ final class Workshops {
         BlockPos pos = new BlockPos(x, world.getTopY(Heightmap.Type.MOTION_BLOCKING_NO_LEAVES, x, z) - 1, z);
         BlockState s = world.getBlockState(pos);
         while (pos.getY() > world.getBottomY() && s.getFluidState().isEmpty()
-                && (s.isAir() || s.isReplaceable() || s.isIn(BlockTags.LEAVES) || s.isIn(BlockTags.LOGS))) {
+                && (s.isAir() || s.isReplaceable() || s.isIn(BlockTags.LEAVES) || s.isIn(BlockTags.LOGS) || s.isIn(BlockTags.FLOWERS) || s.isOf(Blocks.CACTUS) || s.isOf(Blocks.SUGAR_CANE)
+                || s.isOf(Blocks.BAMBOO))) {
             pos = pos.down();
             s = world.getBlockState(pos);
         }
@@ -178,6 +199,54 @@ final class Workshops {
                 || s.isIn(BlockTags.BASE_STONE_OVERWORLD) || s.isIn(BlockTags.TERRACOTTA)
                 || s.isOf(Blocks.SNOW_BLOCK) || s.isOf(Blocks.SANDSTONE));
         return natural ? pos.getY() : Integer.MIN_VALUE;
+    }
+
+    /** Czy w miejscu budowy nie ma niczego zbudowanego (domów, ścieżek, pól) ani części wioski. */
+    private static boolean clearSite(ServerWorld world, int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
+        BlockPos.Mutable pos = new BlockPos.Mutable();
+        for (int x = minX - 2; x <= maxX + 2; x++) {
+            for (int z = minZ - 2; z <= maxZ + 2; z++) {
+                if (!loaded(world, x, z)) {
+                    return false;
+                }
+                if ((x & 3) == 0 && (z & 3) == 0 && world.getStructureAccessor()
+                        .getStructureContaining(new BlockPos(x, minY + 3, z), StructureTags.VILLAGE).hasChildren()) {
+                    return false;
+                }
+                for (int y = minY; y <= maxY; y++) {
+                    BlockState s = world.getBlockState(pos.set(x, y, z));
+                    if (!wild(s)) {
+                        return false;
+                    }
+                }
+            }
+        }
+        return true;
+    }
+
+    private static boolean wild(BlockState s) {
+        return s.isAir() || s.isReplaceable() || !s.getFluidState().isEmpty() || s.isIn(BlockTags.LEAVES)
+                || s.isIn(BlockTags.LOGS) || s.isIn(BlockTags.FLOWERS) || s.isIn(BlockTags.DIRT) || s.isIn(BlockTags.SAND)
+                || s.isIn(BlockTags.BASE_STONE_OVERWORLD) || s.isIn(BlockTags.TERRACOTTA) || s.isIn(BlockTags.ICE)
+                || s.isOf(Blocks.SNOW) || s.isOf(Blocks.SNOW_BLOCK) || s.isOf(Blocks.SANDSTONE) || s.isOf(Blocks.GRAVEL)
+                || s.isOf(Blocks.CLAY) || s.isOf(Blocks.CACTUS) || s.isOf(Blocks.SUGAR_CANE) || s.isOf(Blocks.BAMBOO)
+                || s.isOf(Blocks.LILY_PAD);
+    }
+
+    /** Podsypka pod niższymi miejscami działki. */
+    private static void fill(ServerWorld world, int minX, int minZ, int maxX, int maxZ, int y) {
+        for (int x = minX; x <= maxX; x++) {
+            for (int z = minZ; z <= maxZ; z++) {
+                int h = Builder.soilHeight(world, x, z);
+                BlockState top = world.getBlockState(new BlockPos(x, h, z));
+                if (!top.getFluidState().isEmpty()) {
+                    continue;
+                }
+                for (int fy = h + 1; fy < y; fy++) {
+                    world.setBlockState(new BlockPos(x, fy, z), top, 2);
+                }
+            }
+        }
     }
 
     // --- przystań: tył na lądzie, pomost nad wodą ---
@@ -205,7 +274,13 @@ final class Workshops {
                 for (BlockRotation rotation : BlockRotation.values()) {
                     int[] anchor = turn(rotation, ANCHOR_X, ANCHOR_Z);
                     BlockPos origin = new BlockPos(x - anchor[0], waterY + 1 - POSTS_DEPTH, z - anchor[1]);
-                    if (harborFits(world, origin, rotation, waterY)) {
+                    Vec3i size = template.getSize();
+                    int[] far = turn(rotation, size.getX() - 1, size.getZ() - 1);
+                    if (harborFits(world, origin, rotation, waterY)
+                            && clearSite(world, Math.min(origin.getX(), origin.getX() + far[0]), waterY,
+                            Math.min(origin.getZ(), origin.getZ() + far[1]),
+                            Math.max(origin.getX(), origin.getX() + far[0]), origin.getY() + size.getY(),
+                            Math.max(origin.getZ(), origin.getZ() + far[1]))) {
                         place(world, template, origin, rotation);
                         return new BlockPos(x, waterY + 1, z);
                     }

@@ -36,6 +36,7 @@ public final class Szlaki implements ModInitializer {
         KnightEntity.register();
         CaravanVillager.register();
         Caravans.register();
+        Workshops.register();
         ServerTickEvents.END_WORLD_TICK.register(this::tick);
         CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) ->
                 dispatcher.register(CommandManager.literal("szlaki")

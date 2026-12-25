@@ -22,6 +22,8 @@ final class Road {
     RouteFinder finder = null;
     /** Przeprawy przez wodę, liczone raz po wczytaniu (nie są zapisywane). */
     List<Bridges.Bridge> bridges = null;
+    /** Mosty nad wąwozami (zapisywane razem ze światem). */
+    final List<Bridges.Bridge> canyons = new java.util.ArrayList<>();
 
     private int[] path = new int[0];   // x0, z0, x1, z1, ...
     private double[] along = new double[0];
