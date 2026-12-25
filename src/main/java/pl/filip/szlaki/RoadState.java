@@ -3,18 +3,24 @@ package pl.filip.szlaki;
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.nbt.NbtElement;
 import net.minecraft.nbt.NbtList;
+import net.minecraft.nbt.NbtString;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.PersistentState;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.List;
 
 /** Znane wioski i drogi, zapisywane razem ze światem. */
 final class RoadState extends PersistentState {
     final List<BlockPos> villages = new ArrayList<>();
     final List<Road> roads = new ArrayList<>();
+    /** Które budynki specjalne ma już wioska (bity wg Workshops.KINDS). */
+    final Map<Long, Integer> workshopMask = new HashMap<>();
+    final List<String> workshops = new ArrayList<>();
 
     static RoadState get(ServerWorld world) {
         return world.getPersistentStateManager().getOrCreate(RoadState::read, RoadState::new, "karczmy_szlaki2");
@@ -60,6 +66,15 @@ final class RoadState extends PersistentState {
             }
             state.roads.add(road);
         }
+        long[] keys = nbt.getLongArray("wsVillages");
+        int[] masks = nbt.getIntArray("wsMasks");
+        for (int i = 0; i < Math.min(keys.length, masks.length); i++) {
+            state.workshopMask.put(keys[i], masks[i]);
+        }
+        NbtList names = nbt.getList("wsList", NbtElement.STRING_TYPE);
+        for (int i = 0; i < names.size(); i++) {
+            state.workshops.add(names.getString(i));
+        }
         return state;
     }
 
@@ -81,6 +96,16 @@ final class RoadState extends PersistentState {
             list.add(c);
         }
         nbt.put("roads", list);
+        long[] keys = workshopMask.keySet().stream().mapToLong(Long::longValue).toArray();
+        int[] masks = new int[keys.length];
+        for (int i = 0; i < keys.length; i++) {
+            masks[i] = workshopMask.get(keys[i]);
+        }
+        nbt.putLongArray("wsVillages", keys);
+        nbt.putIntArray("wsMasks", masks);
+        NbtList names = new NbtList();
+        workshops.forEach(w -> names.add(NbtString.of(w)));
+        nbt.put("wsList", names);
         return nbt;
     }
 }

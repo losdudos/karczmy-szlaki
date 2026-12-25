@@ -24,6 +24,7 @@ public final class Szlaki implements ModInitializer {
     };
     private int ticks = 0;
     private int scanIndex = 0;
+    private int workshopAttempt = 0;
 
     @Override
     public void onInitialize() {
@@ -57,6 +58,9 @@ public final class Szlaki implements ModInitializer {
         if (ticks % 4 == 0) {
             Builder.buildSomeRoad(world, state);
         }
+        if (ticks % 20 == 10) {
+            Workshops.tryBuild(world, state, workshopAttempt++);
+        }
         if (ticks % 40 == 0) {
             Builder.buildSomeInn(world, state);
         }
@@ -71,6 +75,9 @@ public final class Szlaki implements ModInitializer {
             String line = String.format("%d %d -> %d %d (%d m): %s%s",
                     road.a.getX(), road.a.getZ(), road.b.getX(), road.b.getZ(), (int) road.length(), status, inn);
             source.sendFeedback(() -> Text.literal(line), false);
+        }
+        for (String workshop : state.workshops) {
+            source.sendFeedback(() -> Text.literal(workshop), false);
         }
         return state.roads.size();
     }

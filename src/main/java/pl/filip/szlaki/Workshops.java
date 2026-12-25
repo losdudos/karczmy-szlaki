@@ -1,0 +1,246 @@
+package pl.filip.szlaki;
+
+import net.minecraft.block.BlockState;
+import net.minecraft.block.Blocks;
+import net.minecraft.registry.RegistryKeys;
+import net.minecraft.registry.tag.BlockTags;
+import net.minecraft.registry.tag.TagKey;
+import net.minecraft.server.world.ServerWorld;
+import net.minecraft.structure.StructurePlacementData;
+import net.minecraft.structure.StructureTemplate;
+import net.minecraft.util.BlockRotation;
+import net.minecraft.util.Identifier;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Vec3i;
+import net.minecraft.world.Heightmap;
+import net.minecraft.world.gen.chunk.ChunkGenerator;
+import net.minecraft.world.gen.noise.NoiseConfig;
+
+import java.util.Optional;
+
+/** Budynki specjalne obok wiosek: młyn, przystań rybaka, kopalnia, chata łowcy. */
+final class Workshops {
+    static final String[] KINDS = {"rybak", "kopalnia", "lowca", "mlyn"};
+    private static final int MAX_PER_VILLAGE = 2;
+
+    private Workshops() {
+    }
+
+    /** Sprawdza jedną parę (wioska, rodzaj budynku) i w miarę możliwości stawia budynek. */
+    static void tryBuild(ServerWorld world, RoadState state, int attempt) {
+        if (state.villages.isEmpty()) {
+            return;
+        }
+        int index = Math.floorMod(attempt, state.villages.size() * KINDS.length);
+        BlockPos village = state.villages.get(index / KINDS.length);
+        int k = index % KINDS.length;
+        String kind = KINDS[k];
+        int mask = state.workshopMask.getOrDefault(village.asLong(), 0);
+        if ((mask & (1 << k)) != 0 || Integer.bitCount(mask) >= MAX_PER_VILLAGE
+                || !loaded(world, village.getX(), village.getZ())) {
+            return;
+        }
+        Optional<StructureTemplate> template = world.getStructureTemplateManager()
+                .getTemplate(new Identifier("karczmy", kind));
+        if (template.isEmpty() || !fitsVillage(world, village, kind)) {
+            return;
+        }
+        BlockPos placed = kind.equals("rybak")
+                ? placeHarbor(world, template.get(), village)
+                : placeOnLand(world, template.get(), village);
+        if (placed != null) {
+            state.workshopMask.put(village.asLong(), mask | (1 << k));
+            state.workshops.add(kind + ": " + placed.getX() + " " + placed.getY() + " " + placed.getZ());
+            state.markDirty();
+            Szlaki.LOG.info("Budynek {} w {}", kind, placed.toShortString());
+        }
+    }
+
+    private static boolean loaded(ServerWorld world, int x, int z) {
+        return Builder.loaded(world, x >> 4, z >> 4);
+    }
+
+    private static boolean fitsVillage(ServerWorld world, BlockPos village, String kind) {
+        if (kind.equals("rybak")) {
+            return true; // decyduje to, czy w pobliżu jest brzeg
+        }
+        int y = world.getTopY(Heightmap.Type.WORLD_SURFACE, village.getX(), village.getZ());
+        TagKey<net.minecraft.world.biome.Biome> tag =
+                TagKey.of(RegistryKeys.BIOME, new Identifier("karczmy", "ws_" + kind));
+        if (world.getBiome(new BlockPos(village.getX(), y, village.getZ())).isIn(tag)) {
+            return true;
+        }
+        return kind.equals("kopalnia") && relief(world, village) >= 18;
+    }
+
+    /** Różnica wysokości terenu wokół wioski. */
+    private static int relief(ServerWorld world, BlockPos c) {
+        ChunkGenerator generator = world.getChunkManager().getChunkGenerator();
+        NoiseConfig noise = world.getChunkManager().getNoiseConfig();
+        int low = Integer.MAX_VALUE;
+        int high = Integer.MIN_VALUE;
+        for (int i = 0; i < 8; i++) {
+            double angle = Math.PI * i / 4;
+            int h = generator.getHeight(c.getX() + (int) (110 * Math.cos(angle)), c.getZ() + (int) (110 * Math.sin(angle)),
+                    Heightmap.Type.OCEAN_FLOOR_WG, world, noise);
+            low = Math.min(low, h);
+            high = Math.max(high, h);
+        }
+        return high - low;
+    }
+
+    // --- pozycjonowanie (front szablonu to +z) ---
+
+    private static BlockRotation facing(double dx, double dz) {
+        if (Math.abs(dz) >= Math.abs(dx)) {
+            return dz > 0 ? BlockRotation.NONE : BlockRotation.CLOCKWISE_180;
+        }
+        return dx > 0 ? BlockRotation.COUNTERCLOCKWISE_90 : BlockRotation.CLOCKWISE_90;
+    }
+
+    /** Przesunięcie punktu szablonu względem początku po obrocie. */
+    private static int[] turn(BlockRotation r, int x, int z) {
+        return switch (r) {
+            case CLOCKWISE_90 -> new int[]{-z, x};
+            case CLOCKWISE_180 -> new int[]{-x, -z};
+            case COUNTERCLOCKWISE_90 -> new int[]{z, -x};
+            default -> new int[]{x, z};
+        };
+    }
+
+    private static void place(ServerWorld world, StructureTemplate template, BlockPos origin, BlockRotation rotation) {
+        StructurePlacementData data = new StructurePlacementData().setRotation(rotation);
+        template.place(world, origin, origin, data, world.getRandom(), 2);
+    }
+
+    private static BlockPos placeOnLand(ServerWorld world, StructureTemplate template, BlockPos village) {
+        Vec3i size = template.getSize();
+        for (int radius = 72; radius <= 136; radius += 16) {
+            for (int i = 0; i < 16; i++) {
+                double angle = Math.PI * i / 8;
+                int cx = village.getX() + (int) (radius * Math.cos(angle));
+                int cz = village.getZ() + (int) (radius * Math.sin(angle));
+                BlockRotation rotation = facing(village.getX() - cx, village.getZ() - cz);
+                int[] half = turn(rotation, size.getX() / 2, size.getZ() / 2);
+                int ox = cx - half[0];
+                int oz = cz - half[1];
+                int[] far = turn(rotation, size.getX() - 1, size.getZ() - 1);
+                int y = flatGround(world, Math.min(ox, ox + far[0]), Math.min(oz, oz + far[1]),
+                        Math.max(ox, ox + far[0]), Math.max(oz, oz + far[1]));
+                if (y != Integer.MIN_VALUE) {
+                    BlockPos origin = new BlockPos(ox, y, oz);
+                    place(world, template, origin, rotation);
+                    return new BlockPos(cx, y, cz);
+                }
+            }
+        }
+        return null;
+    }
+
+    /** Zwraca wysokość posadowienia albo MIN_VALUE, gdy teren się nie nadaje. */
+    private static int flatGround(ServerWorld world, int minX, int minZ, int maxX, int maxZ) {
+        for (int cx = minX >> 4; cx <= maxX >> 4; cx++) {
+            for (int cz = minZ >> 4; cz <= maxZ >> 4; cz++) {
+                if (!Builder.loaded(world, cx, cz)) {
+                    return Integer.MIN_VALUE;
+                }
+            }
+        }
+        int low = Integer.MAX_VALUE;
+        int high = Integer.MIN_VALUE;
+        for (int x = minX; x <= maxX; x += 3) {
+            for (int z = minZ; z <= maxZ; z += 3) {
+                int h = naturalHeight(world, x, z);
+                if (h == Integer.MIN_VALUE) {
+                    return Integer.MIN_VALUE;
+                }
+                low = Math.min(low, h);
+                high = Math.max(high, h);
+                if (high - low > 4) {
+                    return Integer.MIN_VALUE;
+                }
+            }
+        }
+        return (low + high + 1) / 2 + 1;
+    }
+
+    /** Wysokość naturalnego gruntu; MIN_VALUE dla wody, dróg i budowli. */
+    private static int naturalHeight(ServerWorld world, int x, int z) {
+        BlockPos pos = new BlockPos(x, world.getTopY(Heightmap.Type.MOTION_BLOCKING_NO_LEAVES, x, z) - 1, z);
+        BlockState s = world.getBlockState(pos);
+        while (pos.getY() > world.getBottomY() && s.getFluidState().isEmpty()
+                && (s.isAir() || s.isReplaceable() || s.isIn(BlockTags.LEAVES) || s.isIn(BlockTags.LOGS))) {
+            pos = pos.down();
+            s = world.getBlockState(pos);
+        }
+        boolean natural = s.getFluidState().isEmpty() && (s.isIn(BlockTags.DIRT) || s.isIn(BlockTags.SAND)
+                || s.isIn(BlockTags.BASE_STONE_OVERWORLD) || s.isIn(BlockTags.TERRACOTTA)
+                || s.isOf(Blocks.SNOW_BLOCK) || s.isOf(Blocks.SANDSTONE));
+        return natural ? pos.getY() : Integer.MIN_VALUE;
+    }
+
+    // --- przystań: tył na lądzie, pomost nad wodą ---
+
+    // Punkty we współrzędnych szablonu "rybak" (x przesunięte o 10).
+    private static final int[][] LAND = {{14, 2}, {22, 2}, {18, 5}};
+    private static final int[][] WATER = {{14, 17}, {18, 22}, {24, 17}, {18, 16}, {31, 16}};
+    private static final int ANCHOR_X = 18;
+    private static final int ANCHOR_Z = 17;
+    private static final int POSTS_DEPTH = 3;
+
+    private static BlockPos placeHarbor(ServerWorld world, StructureTemplate template, BlockPos village) {
+        for (int radius = 40; radius <= 140; radius += 8) {
+            for (int i = 0; i < 24; i++) {
+                double angle = Math.PI * i / 12;
+                int x = village.getX() + (int) (radius * Math.cos(angle));
+                int z = village.getZ() + (int) (radius * Math.sin(angle));
+                if (!loaded(world, x, z)) {
+                    continue;
+                }
+                int waterY = waterSurface(world, x, z);
+                if (waterY == Integer.MIN_VALUE) {
+                    continue;
+                }
+                for (BlockRotation rotation : BlockRotation.values()) {
+                    int[] anchor = turn(rotation, ANCHOR_X, ANCHOR_Z);
+                    BlockPos origin = new BlockPos(x - anchor[0], waterY + 1 - POSTS_DEPTH, z - anchor[1]);
+                    if (harborFits(world, origin, rotation, waterY)) {
+                        place(world, template, origin, rotation);
+                        return new BlockPos(x, waterY + 1, z);
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    /** Wysokość bloku wody na powierzchni albo MIN_VALUE, gdy tu nie ma wody. */
+    private static int waterSurface(ServerWorld world, int x, int z) {
+        int y = world.getTopY(Heightmap.Type.MOTION_BLOCKING_NO_LEAVES, x, z) - 1;
+        return world.getBlockState(new BlockPos(x, y, z)).isOf(Blocks.WATER) ? y : Integer.MIN_VALUE;
+    }
+
+    private static boolean harborFits(ServerWorld world, BlockPos origin, BlockRotation rotation, int waterY) {
+        for (int[] p : WATER) {
+            int[] t = turn(rotation, p[0], p[1]);
+            int x = origin.getX() + t[0];
+            int z = origin.getZ() + t[1];
+            if (!loaded(world, x, z) || waterSurface(world, x, z) != waterY) {
+                return false;
+            }
+        }
+        for (int[] p : LAND) {
+            int[] t = turn(rotation, p[0], p[1]);
+            int x = origin.getX() + t[0];
+            int z = origin.getZ() + t[1];
+            if (!loaded(world, x, z)) {
+                return false;
+            }
+            int h = naturalHeight(world, x, z);
+            if (h == Integer.MIN_VALUE || h < waterY - 1 || h > waterY + 3) {
+                return false;
+            }
+        }
+        return true;
+    }
+}
