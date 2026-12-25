@@ -20,7 +20,8 @@ import java.util.Optional;
 
 /** Stawia kawałki dróg i karczmy przy trasach, tylko w załadowanych chunkach. */
 final class Builder {
-    private static final String[] INNS = {"rowniny", "tundra", "tajga", "pustynia", "sawanna", "gory", "wybrzeze"};
+    private static final String[] INNS = {"rowniny", "tundra", "tajga", "pustynia", "sawanna", "gory", "wybrzeze",
+            "las", "dzungla", "bagna", "wisnia", "badlands"};
     /** Tyle bloków od środka wioski droga się kończy, żeby nie wchodzić w budynki. */
     private static final double VILLAGE_MARGIN = 40.0;
     private static final double INN_MIN_ROAD = 400.0;
@@ -183,7 +184,7 @@ final class Builder {
         for (int x : new int[]{minX, centerX, minX + sx - 1}) {
             for (int z : new int[]{minZ, centerZ, minZ + sz - 1}) {
                 int h = world.getTopY(Heightmap.Type.MOTION_BLOCKING_NO_LEAVES, x, z) - 1;
-                if (!world.getBlockState(new BlockPos(x, h, z)).getFluidState().isEmpty()) {
+                if (!kind.equals("bagna") && !world.getBlockState(new BlockPos(x, h, z)).getFluidState().isEmpty()) {
                     return false;
                 }
                 low = Math.min(low, h);
@@ -195,7 +196,8 @@ final class Builder {
         }
 
         int surface = world.getTopY(Heightmap.Type.MOTION_BLOCKING_NO_LEAVES, centerX, centerZ) - 1;
-        boolean flush = kind.equals("pustynia") || kind.equals("sawanna") || kind.equals("gory");
+        boolean flush = kind.equals("pustynia") || kind.equals("sawanna") || kind.equals("gory")
+                || kind.equals("las") || kind.equals("wisnia") || kind.equals("badlands");
         int y = flush ? surface : surface + 1;
 
         // Po obrocie szablon "rośnie" w inną stronę, stąd przesunięcie punktu startu.
