@@ -17,6 +17,7 @@ import net.minecraft.world.Heightmap;
 import net.minecraft.world.biome.Biome;
 import net.minecraft.world.gen.chunk.ChunkGenerator;
 import net.minecraft.world.gen.noise.NoiseConfig;
+import net.minecraft.world.gen.structure.Structure;
 
 import java.util.Optional;
 
@@ -28,8 +29,9 @@ final class Builder {
     private static final double VILLAGE_MARGIN = 40.0;
     private static final double INN_MIN_ROAD = 300.0;
     private static final int LANTERN_EVERY = 24;
-    private static final int MAX_BRIDGE = 10;
-    private static final int[] BENDS = {0, 40, -40, 80, -80, 130, -130};
+    private static final int MAX_BRIDGE = 30;
+    private static final int[] BENDS = {0, 30, -30, 60, -60, 100, -100, 150, -150};
+    private static final double INN_SPACING = 800.0;
 
     private Builder() {
     }
@@ -197,6 +199,11 @@ final class Builder {
             if (road.status != Road.OK || road.innDone || road.length() < INN_MIN_ROAD) {
                 continue;
             }
+            if (innNearby(world, state, road.point(0.5))) {
+                road.innDone = true;
+                state.markDirty();
+                continue;
+            }
             for (double t : new double[]{0.5, 0.4, 0.6, 0.3, 0.7}) {
                 double[] p = road.point(t);
                 int x = (int) p[0];
@@ -211,6 +218,19 @@ final class Builder {
                 }
             }
         }
+    }
+
+    /** Czy w promieniu INN_SPACING jest już karczma (z generacji świata lub przy innej drodze). */
+    private static boolean innNearby(ServerWorld world, RoadState state, double[] p) {
+        for (Road road : state.roads) {
+            if (road.inn != null && Math.hypot(road.inn.getX() - p[0], road.inn.getZ() - p[1]) < INN_SPACING) {
+                return true;
+            }
+        }
+        TagKey<Structure> inns = TagKey.of(RegistryKeys.STRUCTURE, new Identifier("karczmy", "karczmy"));
+        BlockPos from = new BlockPos((int) p[0], 64, (int) p[1]);
+        BlockPos found = world.locateStructure(inns, from, 1, false);
+        return found != null && Math.hypot(found.getX() - p[0], found.getZ() - p[1]) < INN_SPACING;
     }
 
     private static boolean tryInn(ServerWorld world, Road road, int mx, int mz, int side) {

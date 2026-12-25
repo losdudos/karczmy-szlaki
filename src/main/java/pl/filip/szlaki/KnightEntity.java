@@ -165,6 +165,13 @@ public class KnightEntity extends PathAwareEntity {
 
     /** Idzie za właścicielem; gdy zostanie daleko w tyle, teleportuje się do niego. */
     private class FollowOwnerGoal extends Goal {
+        private int repath = 0;
+
+        @Override
+        public boolean shouldRunEveryTick() {
+            return true;
+        }
+
         FollowOwnerGoal() {
             this.setControls(EnumSet.of(Control.MOVE, Control.LOOK));
         }
@@ -188,12 +195,18 @@ public class KnightEntity extends PathAwareEntity {
                 return;
             }
             getLookControl().lookAt(p, 10.0f, getMaxLookPitchChange());
-            if (squaredDistanceTo(p) > 400.0 && p.isOnGround()) {
+            if (squaredDistanceTo(p) > 256.0 && (p.isOnGround() || p.getAbilities().flying == false)) {
                 refreshPositionAndAngles(p.getX(), p.getY(), p.getZ(), getYaw(), getPitch());
                 getNavigation().stop();
-            } else if (age % 10 == 0) {
+            } else if (--repath <= 0) {
+                repath = 10;
                 getNavigation().startMovingTo(p, 1.15);
             }
+        }
+
+        @Override
+        public void start() {
+            repath = 0;
         }
 
         @Override

@@ -73,7 +73,8 @@ public final class Szlaki implements ModInitializer {
             String status = road.status == Road.OK ? "gotowa" : road.status == Road.REJECTED ? "brak przejścia (woda)" : "sprawdzam";
             String inn = road.inn == null ? "" : ", karczma: " + road.inn.getX() + " " + road.inn.getZ();
             String line = String.format("%d %d -> %d %d (%d m): %s%s",
-                    road.a.getX(), road.a.getZ(), road.b.getX(), road.b.getZ(), (int) road.length(), status, inn);
+                    road.a.getX(), road.a.getZ(), road.b.getX(), road.b.getZ(), (int) road.length(), status, inn)
+                    + ", zbudowane odcinki: " + road.builtChunks.size();
             source.sendFeedback(() -> Text.literal(line), false);
         }
         for (String workshop : state.workshops) {

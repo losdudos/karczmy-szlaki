@@ -1,0 +1,58 @@
+{
+  "structures": [
+    {
+      "structure": "karczmy:rowniny",
+      "weight": 1
+    },
+    {
+      "structure": "karczmy:tundra",
+      "weight": 1
+    },
+    {
+      "structure": "karczmy:tajga",
+      "weight": 1
+    },
+    {
+      "structure": "karczmy:pustynia",
+      "weight": 1
+    },
+    {
+      "structure": "karczmy:sawanna",
+      "weight": 1
+    },
+    {
+      "structure": "karczmy:gory",
+      "weight": 1
+    },
+    {
+      "structure": "karczmy:wybrzeze",
+      "weight": 1
+    },
+    {
+      "structure": "karczmy:las",
+      "weight": 1
+    },
+    {
+      "structure": "karczmy:dzungla",
+      "weight": 1
+    },
+    {
+      "structure": "karczmy:bagna",
+      "weight": 1
+    },
+    {
+      "structure": "karczmy:wisnia",
+      "weight": 1
+    },
+    {
+      "structure": "karczmy:badlands",
+      "weight": 1
+    }
+  ],
+  "placement": {
+    "type": "minecraft:random_spread",
+    "spacing": 64,
+    "separation": 50,
+    "salt": 918273
+  }
+}

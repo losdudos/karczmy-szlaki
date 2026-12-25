@@ -23,7 +23,7 @@ final class RoadState extends PersistentState {
     final List<String> workshops = new ArrayList<>();
 
     static RoadState get(ServerWorld world) {
-        return world.getPersistentStateManager().getOrCreate(RoadState::read, RoadState::new, "karczmy_szlaki2");
+        return world.getPersistentStateManager().getOrCreate(RoadState::read, RoadState::new, "karczmy_szlaki3");
     }
 
     /** Dodaje wioskę i prowadzi drogi do (najwyżej) dwóch najbliższych znanych. */

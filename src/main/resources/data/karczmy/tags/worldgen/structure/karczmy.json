@@ -1,0 +1,17 @@
+{
+  "replace": false,
+  "values": [
+    "karczmy:rowniny",
+    "karczmy:tundra",
+    "karczmy:tajga",
+    "karczmy:pustynia",
+    "karczmy:sawanna",
+    "karczmy:gory",
+    "karczmy:wybrzeze",
+    "karczmy:las",
+    "karczmy:dzungla",
+    "karczmy:bagna",
+    "karczmy:wisnia",
+    "karczmy:badlands"
+  ]
+}
