@@ -34,6 +34,8 @@ public final class Szlaki implements ModInitializer {
     @Override
     public void onInitialize() {
         KnightEntity.register();
+        CaravanVillager.register();
+        Caravans.register();
         ServerTickEvents.END_WORLD_TICK.register(this::tick);
         CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) ->
                 dispatcher.register(CommandManager.literal("szlaki")
@@ -57,6 +59,7 @@ public final class Szlaki implements ModInitializer {
                 }
             }
         }
+        Caravans.tick(world, state, ticks);
         Builder.checkSomeRoad(world, state);
         if (ticks % 4 == 0) {
             Builder.buildSomeRoad(world, state);
@@ -92,6 +95,21 @@ public final class Szlaki implements ModInitializer {
             String command = "/tp @s " + x + " " + y + " " + z;
             source.sendFeedback(() -> Text.literal(line + "  [TELEPORT]").styled(style -> style
                     .withColor(Formatting.GREEN)
+                    .withClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, command))), false);
+        }
+        ServerWorld overworld = source.getServer().getOverworld();
+        for (Road road : state.roads) {
+            double[] p = Caravans.position(overworld, road);
+            if (p == null) {
+                continue;
+            }
+            int x = (int) Math.floor(p[0]);
+            int z = (int) Math.floor(p[1]);
+            int y = overworld.getChunkManager().getChunkGenerator().getHeight(x, z, Heightmap.Type.WORLD_SURFACE_WG,
+                    overworld, overworld.getChunkManager().getNoiseConfig()) + 8;
+            String command = "/tp @s " + x + " " + y + " " + z;
+            source.sendFeedback(() -> Text.literal("Karawana: " + x + " " + z + "  [TELEPORT]").styled(style -> style
+                    .withColor(Formatting.GOLD)
                     .withClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, command))), false);
         }
         for (String workshop : state.workshops) {

@@ -44,6 +44,12 @@ public class KnightEntity extends PathAwareEntity {
 
     private UUID owner;
     private int ticksLeft;
+    /** Strażnik karawany: nie do wynajęcia, walczy z potworami. */
+    private boolean caravan;
+
+    void joinCaravan() {
+        caravan = true;
+    }
 
     public KnightEntity(EntityType<? extends KnightEntity> type, World world) {
         super(type, world);
@@ -81,7 +87,7 @@ public class KnightEntity extends PathAwareEntity {
         this.targetSelector.add(1, new DefendOwnerGoal());
         this.targetSelector.add(2, new RevengeGoal(this));
         this.targetSelector.add(3, new ActiveTargetGoal<>(this, MobEntity.class, 10, true, false,
-                e -> owner != null && e instanceof Monster && !(e instanceof CreeperEntity)));
+                e -> (owner != null || caravan) && e instanceof Monster && !(e instanceof CreeperEntity)));
     }
 
     private PlayerEntity ownerPlayer() {
@@ -94,6 +100,10 @@ public class KnightEntity extends PathAwareEntity {
             return ActionResult.PASS;
         }
         if (this.getWorld().isClient) {
+            return ActionResult.SUCCESS;
+        }
+        if (caravan) {
+            say(player, "Pilnuję karawany, nie jestem do wynajęcia.");
             return ActionResult.SUCCESS;
         }
         if (owner != null) {
