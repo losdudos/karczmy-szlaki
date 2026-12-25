@@ -20,7 +20,8 @@ import java.util.Optional;
 
 /** Budynki specjalne obok wiosek: młyn, przystań rybaka, kopalnia, chata łowcy. */
 final class Workshops {
-    static final String[] KINDS = {"rybak", "kopalnia", "lowca", "mlyn"};
+    static final String[] KINDS = {"rybak", "kopalnia", "lowca", "mlyn",
+            "tartak", "huta", "tkalnia", "wedzarnia"};
     private static final int MAX_PER_VILLAGE = 2;
 
     private Workshops() {
