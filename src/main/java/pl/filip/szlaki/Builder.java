@@ -19,6 +19,7 @@ import net.minecraft.world.gen.chunk.ChunkGenerator;
 import net.minecraft.world.gen.noise.NoiseConfig;
 import net.minecraft.world.gen.structure.Structure;
 
+import java.util.Arrays;
 import java.util.Optional;
 
 /** Stawia kawałki dróg i karczmy przy trasach, tylko w załadowanych chunkach. */
@@ -241,26 +242,38 @@ final class Builder {
         int minZ = centerZ - sz / 2;
 
         // Nie stawiamy karczmy na wodzie ani na stromym zboczu (wybrzeże stoi na palach).
-        int low = Integer.MAX_VALUE;
-        int high = Integer.MIN_VALUE;
+        int[] heights = new int[9];
+        int i = 0;
         for (int x : new int[]{minX, centerX, minX + sx - 1}) {
             for (int z : new int[]{minZ, centerZ, minZ + sz - 1}) {
-                int h = world.getTopY(Heightmap.Type.MOTION_BLOCKING_NO_LEAVES, x, z) - 1;
+                int h = soilHeight(world, x, z);
                 if (!kind.equals("bagna") && !world.getBlockState(new BlockPos(x, h, z)).getFluidState().isEmpty()) {
                     return false;
                 }
-                low = Math.min(low, h);
-                high = Math.max(high, h);
+                heights[i++] = h;
             }
         }
-        if (high - low > 9) {
+        Arrays.sort(heights);
+        if (heights[8] - heights[0] > 9) {
             return false;
         }
 
-        int surface = world.getTopY(Heightmap.Type.MOTION_BLOCKING_NO_LEAVES, centerX, centerZ) - 1;
+        // Poziom wg wyższej części terenu (nie samego środka), żeby karczma nie tonęła w zboczu.
+        int surface = heights[6];
         boolean flush = kind.equals("pustynia") || kind.equals("sawanna") || kind.equals("gory")
                 || kind.equals("las") || kind.equals("bagna") || kind.equals("badlands");
         int y = flush ? surface : surface + 1;
+
+        // Podsypka pod niższą częścią, żeby budynek nie wisiał.
+        if (flush && !kind.equals("bagna")) {
+            for (int x = minX; x < minX + sx; x++) {
+                for (int z = minZ; z < minZ + sz; z++) {
+                    for (int fy = soilHeight(world, x, z) + 1; fy < y; fy++) {
+                        world.setBlockState(new BlockPos(x, fy, z), Blocks.DIRT.getDefaultState(), 2);
+                    }
+                }
+            }
+        }
 
         // Po obrocie szablon "rośnie" w inną stronę, stąd przesunięcie punktu startu.
         int originX = (rotation == BlockRotation.CLOCKWISE_90 || rotation == BlockRotation.CLOCKWISE_180) ? minX + sx - 1 : minX;
@@ -272,6 +285,20 @@ final class Builder {
         road.inn = new BlockPos(centerX, y, centerZ);
         Szlaki.LOG.info("Karczma przy trasie ({}) w {}", kind, origin.toShortString());
         return true;
+    }
+
+    /** Wysokość gruntu: pomija liście, rośliny i pnie drzew. */
+    private static int soilHeight(ServerWorld world, int x, int z) {
+        BlockPos pos = ground(world, x, z);
+        while (pos.getY() > world.getBottomY() && world.getBlockState(pos).isIn(BlockTags.LOGS)) {
+            pos = pos.down();
+            BlockState state = world.getBlockState(pos);
+            while (state.isAir() || state.isIn(BlockTags.LEAVES)) {
+                pos = pos.down();
+                state = world.getBlockState(pos);
+            }
+        }
+        return pos.getY();
     }
 
     private static String innFor(ServerWorld world, BlockPos pos) {
