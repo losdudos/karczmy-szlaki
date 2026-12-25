@@ -38,12 +38,12 @@ final class RoadState extends PersistentState {
         markDirty();
     }
 
-    /** Łączy wioskę z maksymalnie trzema najbliższymi (do 1600 bloków), bez powtórek. */
+    /** Łączy wioskę z maksymalnie czterema najbliższymi (do 2500 bloków), bez powtórek. */
     private void link(BlockPos pos) {
         villages.stream()
-                .filter(other -> !other.equals(pos) && distance(other, pos) < 1600.0)
+                .filter(other -> !other.equals(pos) && distance(other, pos) < 2500.0)
                 .sorted(Comparator.comparingDouble((BlockPos other) -> distance(other, pos)))
-                .limit(3)
+                .limit(4)
                 .filter(other -> roads.stream().noneMatch(r ->
                         (r.a.equals(pos) && r.b.equals(other)) || (r.a.equals(other) && r.b.equals(pos))))
                 .forEach(other -> roads.add(new Road(other, pos)));
@@ -72,6 +72,10 @@ final class RoadState extends PersistentState {
             if (path.length >= 4) {
                 road.setPath(path);
             } else {
+                road.status = Road.CHECKING;
+            }
+            // Po wydłużeniu mostów jeszcze raz sprawdzamy odrzucone trasy.
+            if (nbt.getInt("v") < 2 && road.status == Road.REJECTED) {
                 road.status = Road.CHECKING;
             }
             if (c.contains("innPos")) {
@@ -110,6 +114,7 @@ final class RoadState extends PersistentState {
             list.add(c);
         }
         nbt.put("roads", list);
+        nbt.putInt("v", 2);
         long[] keys = workshopMask.keySet().stream().mapToLong(Long::longValue).toArray();
         int[] masks = new int[keys.length];
         for (int i = 0; i < keys.length; i++) {

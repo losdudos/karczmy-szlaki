@@ -12,9 +12,9 @@ import java.util.PriorityQueue;
  */
 final class RouteFinder {
     static final int STEP = 8;
-    static final int MAX_WATER = 32;
+    static final int MAX_WATER = 64;
     private static final int MARGIN = 48;      // zapas wokół prostej (w polach siatki)
-    private static final int LIMIT = 60000;
+    private static final int LIMIT = 150000;
 
     interface Terrain {
         boolean isWater(int x, int z);

@@ -52,7 +52,7 @@ final class Builder {
                         (x, z) -> generator.getHeight(x, z, Heightmap.Type.WORLD_SURFACE_WG, world, noise)
                                 > generator.getHeight(x, z, Heightmap.Type.OCEAN_FLOOR_WG, world, noise));
             }
-            road.finder.work(3_000_000L);
+            road.finder.work(5_000_000L);
             if (road.finder.done()) {
                 if (road.finder.path() == null) {
                     road.status = Road.REJECTED;
@@ -73,6 +73,19 @@ final class Builder {
             double len = road.length();
             if (road.status != Road.OK || len <= VILLAGE_MARGIN * 2) {
                 continue;
+            }
+            if (road.bridges == null) {
+                road.bridges = Bridges.find(world, road);
+            }
+            for (int i = 0; i < road.bridges.size(); i++) {
+                Bridges.Bridge bridge = road.bridges.get(i);
+                long done = Long.MIN_VALUE + i;   // znacznik zbudowanego mostu
+                if (!road.builtChunks.contains(done) && Bridges.loaded(world, bridge)) {
+                    Bridges.build(world, bridge);
+                    road.builtChunks.add(done);
+                    state.markDirty();
+                    return;
+                }
             }
             double start = VILLAGE_MARGIN / len;
             double step = 0.7 / len;
@@ -110,6 +123,9 @@ final class Builder {
             if ((((int) Math.floor(p[0])) >> 4) != cx || (((int) Math.floor(p[1])) >> 4) != cz) {
                 continue;
             }
+            if (onBridge(road, t * len)) {
+                continue;
+            }
             double[] n = road.normal(t);
             for (int w = 0; w <= 1; w++) {
                 placeColumn(world, (int) Math.floor(p[0] + n[0] * w), (int) Math.floor(p[1] + n[1] * w));
@@ -117,11 +133,20 @@ final class Builder {
         }
         for (double d = VILLAGE_MARGIN; d <= len - VILLAGE_MARGIN; d += LANTERN_EVERY) {
             double[] p = road.point(d / len);
-            if ((((int) Math.floor(p[0])) >> 4) == cx && (((int) Math.floor(p[1])) >> 4) == cz) {
+            if (!onBridge(road, d) && (((int) Math.floor(p[0])) >> 4) == cx && (((int) Math.floor(p[1])) >> 4) == cz) {
                 double[] n = road.normal(d / len);
                 placeLantern(world, (int) Math.floor(p[0] - n[0] * 2), (int) Math.floor(p[1] - n[1] * 2));
             }
         }
+    }
+
+    private static boolean onBridge(Road road, double d) {
+        for (Bridges.Bridge b : road.bridges) {
+            if (d >= b.from && d <= b.to) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Najwyższy blok gruntu (bez liści i roślin). */
@@ -140,7 +165,8 @@ final class Builder {
         BlockPos pos = ground(world, x, z);
         BlockState state = world.getBlockState(pos);
         if (!state.getFluidState().isEmpty() || state.isIn(BlockTags.ICE)) {
-            world.setBlockState(pos.up(), Blocks.SPRUCE_SLAB.getDefaultState(), 2);
+            // Kałuże poza mostami.
+            world.setBlockState(pos.up(), Blocks.COBBLESTONE_SLAB.getDefaultState(), 2);
             return;
         }
         if (!isNatural(state)) {

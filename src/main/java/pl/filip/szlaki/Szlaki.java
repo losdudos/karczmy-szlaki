@@ -23,7 +23,9 @@ public final class Szlaki implements ModInitializer {
     /** Punkty wokół gracza, w których szukamy wiosek (po jednym co 5 sekund). */
     private static final int[][] SCAN = {
             {0, 0}, {500, 0}, {-500, 0}, {0, 500}, {0, -500},
-            {500, 500}, {-500, 500}, {500, -500}, {-500, -500}
+            {500, 500}, {-500, 500}, {500, -500}, {-500, -500},
+            {1000, 0}, {-1000, 0}, {0, 1000}, {0, -1000},
+            {1000, 1000}, {-1000, 1000}, {1000, -1000}, {-1000, -1000}
     };
     private int ticks = 0;
     private int scanIndex = 0;
