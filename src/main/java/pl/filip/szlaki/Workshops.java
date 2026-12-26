@@ -273,12 +273,12 @@ final class Workshops {
 
     // --- przystań: tył na lądzie, pomost nad wodą ---
 
-    // Punkty we współrzędnych szablonu "rybak" (x przesunięte o 10).
-    private static final int[][] LAND = {{14, 2}, {22, 2}, {18, 5}};
-    private static final int[][] WATER = {{14, 17}, {18, 22}, {24, 17}, {18, 16}, {31, 16}};
-    private static final int ANCHOR_X = 18;
-    private static final int ANCHOR_Z = 17;
-    private static final int POSTS_DEPTH = 3;
+    // Punkty we współrzędnych szablonu "rybak" (x przesunięte o 4).
+    private static final int[][] LAND = {{5, 2}, {13, 1}, {9, 3}};
+    private static final int[][] WATER = {{6, 13}, {12, 14}, {15, 13}, {9, 15}, {16, 12}};
+    private static final int ANCHOR_X = 9;
+    private static final int ANCHOR_Z = 13;
+    private static final int POSTS_DEPTH = 4;
 
     private static BlockPos placeHarbor(ServerWorld world, StructureTemplate template, BlockPos village) {
         for (int radius = 40; radius <= 140; radius += 8) {
