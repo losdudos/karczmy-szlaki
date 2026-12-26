@@ -2,6 +2,7 @@ package pl.filip.szlaki;
 
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.minecraft.registry.tag.StructureTags;
 import net.minecraft.server.command.CommandManager;
@@ -39,6 +40,7 @@ public final class Szlaki implements ModInitializer {
         Workshops.register();
         Jobs.register();
         Villages.register();
+        ServerLifecycleEvents.SERVER_STOPPING.register(server -> Planner.cancelAll());
         ServerTickEvents.END_WORLD_TICK.register(this::tick);
         CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) ->
                 dispatcher.register(CommandManager.literal("szlaki")
@@ -87,7 +89,8 @@ public final class Szlaki implements ModInitializer {
         RoadState state = RoadState.get(source.getServer().getOverworld());
         source.sendFeedback(() -> Text.literal("Wioski: " + state.villages.size() + ", drogi: " + state.roads.size()), false);
         for (Road road : state.roads) {
-            String status = road.status == Road.OK ? "gotowa" : road.status == Road.REJECTED ? "brak przejścia (woda)" : "szukam trasy";
+            String status = road.status == Road.OK ? "gotowa" : road.status == Road.REJECTED ? "brak przejścia (woda)"
+                    : road.finder != null ? "szukam trasy (sprawdzone punkty: " + road.finder.expanded() + ")" : "w kolejce";
             String inn = road.inn == null ? "" : ", karczma: " + road.inn.getX() + " " + road.inn.getZ();
             String line = String.format("%d %d -> %d %d (%d m): %s%s, odcinki: %d",
                     road.a.getX(), road.a.getZ(), road.b.getX(), road.b.getZ(), (int) road.length(), status, inn,

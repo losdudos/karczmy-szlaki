@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
   "id": "karczmy",
-  "version": "0.16.0",
+  "version": "0.17.0",
   "name": "Karczmy i szlaki",
   "description": "Karczmy w biomach, drogi między wioskami i karczmy przy trasach.",
   "environment": "*",
   "entrypoints": { "main": ["pl.filip.szlaki.Szlaki"], "client": ["pl.filip.szlaki.SzlakiClient"] },
-  "depends": { "fabricloader": ">=0.16.0", "minecraft": "1.20.1", "fabric-api": "*" }
+  "depends": { "fabricloader": ">=0.17.0", "minecraft": "1.20.1", "fabric-api": "*" }
 }

@@ -42,46 +42,73 @@ final class Builder {
 
     /** Szuka trasy dla jednej drogi (porcja do 3 ms). Teren liczy generator, bez ładowania chunków. */
     static void checkSomeRoad(ServerWorld world, RoadState state) {
+        // Jedna trasa naraz, liczona w osobnym wątku.
+        for (Road road : state.roads) {
+            if (road.status != Road.CHECKING || road.finder == null) {
+                continue;
+            }
+            if (!road.task.isDone()) {
+                return;
+            }
+            if (road.finder.path() == null && !road.longBridges && Math.hypot(road.a.getX() - road.b.getX(),
+                    road.a.getZ() - road.b.getZ()) < 900) {
+                road.longBridges = true;   // bliskie wioski: spróbuj jeszcze z długim mostem
+            } else if (road.finder.path() == null) {
+                road.status = Road.REJECTED;
+            } else {
+                road.setPath(road.finder.path());
+                road.status = Road.OK;
+            }
+            road.finder = null;
+            road.task = null;
+            state.markDirty();
+            return;
+        }
+        // Najpierw drogi najbliżej gracza.
+        Road next = null;
+        double best = Double.MAX_VALUE;
         for (Road road : state.roads) {
             if (road.status != Road.CHECKING) {
                 continue;
             }
-            if (road.finder == null) {
-                ChunkGenerator generator = world.getChunkManager().getChunkGenerator();
-                NoiseConfig noise = world.getChunkManager().getNoiseConfig();
-                RouteFinder.Terrain terrain = new RouteFinder.Terrain() {
-                    @Override
-                    public boolean isWater(int x, int z) {
-                        return generator.getHeight(x, z, Heightmap.Type.WORLD_SURFACE_WG, world, noise)
-                                > height(x, z);
-                    }
-
-                    @Override
-                    public int height(int x, int z) {
-                        return generator.getHeight(x, z, Heightmap.Type.OCEAN_FLOOR_WG, world, noise);
-                    }
-                };
-                road.finder = new RouteFinder(road.a.getX(), road.a.getZ(), road.b.getX(), road.b.getZ(), terrain);
-                if (road.longBridges) {
-                    road.finder.maxWater = 160;
+            for (var player : world.getPlayers()) {
+                double distance = Math.min(
+                        Math.hypot(road.a.getX() - player.getX(), road.a.getZ() - player.getZ()),
+                        Math.hypot(road.b.getX() - player.getX(), road.b.getZ() - player.getZ()))
+                        + 0.1 * road.length();
+                if (distance < best) {
+                    best = distance;
+                    next = road;
                 }
             }
-            road.finder.work(5_000_000L);
-            if (road.finder.done()) {
-                if (road.finder.path() == null && !road.longBridges && Math.hypot(road.a.getX() - road.b.getX(),
-                        road.a.getZ() - road.b.getZ()) < 900) {
-                    road.longBridges = true;   // bliskie wioski: spróbuj jeszcze z długim mostem
-                } else if (road.finder.path() == null) {
-                    road.status = Road.REJECTED;
-                } else {
-                    road.setPath(road.finder.path());
-                    road.status = Road.OK;
-                }
-                road.finder = null;
-                state.markDirty();
-            }
+        }
+        if (next == null) {
             return;
         }
+        ChunkGenerator generator = world.getChunkManager().getChunkGenerator();
+        NoiseConfig noise = world.getChunkManager().getNoiseConfig();
+        RouteFinder.Terrain terrain = new RouteFinder.Terrain() {
+            @Override
+            public boolean isWater(int x, int z) {
+                return generator.getHeight(x, z, Heightmap.Type.WORLD_SURFACE_WG, world, noise)
+                        > height(x, z);
+            }
+
+            @Override
+            public int height(int x, int z) {
+                return generator.getHeight(x, z, Heightmap.Type.OCEAN_FLOOR_WG, world, noise);
+            }
+        };
+        RouteFinder finder = new RouteFinder(next.a.getX(), next.a.getZ(), next.b.getX(), next.b.getZ(), terrain);
+        if (next.longBridges) {
+            finder.maxWater = 160;
+        }
+        next.finder = finder;
+        next.task = Planner.submit(cancelled -> {
+            while (!finder.done() && !cancelled.get()) {
+                finder.work(200_000_000L);
+            }
+        });
     }
 
     /** Buduje najwyżej jeden chunk jednej drogi. */

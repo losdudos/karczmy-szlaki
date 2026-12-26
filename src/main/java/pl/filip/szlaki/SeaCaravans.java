@@ -24,8 +24,10 @@ import net.minecraft.world.gen.chunk.ChunkGenerator;
 import net.minecraft.world.gen.noise.NoiseConfig;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Future;
 import java.util.List;
 import java.util.Optional;
 
@@ -47,12 +49,12 @@ final class SeaCaravans extends PersistentState {
     }
 
     private final List<Route> routes = new ArrayList<>();
-    private final List<Long> inland = new ArrayList<>();  // wioski bez portu
+    private final Set<Long> inland = ConcurrentHashMap.newKeySet();  // wioski bez portu
 
     // --- stan chwilowy ---
-    private final Map<Long, BlockPos> docks = new HashMap<>();
-    private Route searching;
-    private SeaRoute finder;
+    private final Map<Long, BlockPos> docks = new ConcurrentHashMap<>();
+    private Future<?> task;
+    private volatile Route found;
     private Entity ship;
     private Route sailing;
     private final List<MobEntity> crew = new ArrayList<>();
@@ -62,7 +64,7 @@ final class SeaCaravans extends PersistentState {
     private float yaw;
 
     static SeaCaravans get(ServerWorld world) {
-        return world.getPersistentStateManager().getOrCreate(SeaCaravans::read, SeaCaravans::new, "karczmy_morskie");
+        return world.getPersistentStateManager().getOrCreate(SeaCaravans::read, SeaCaravans::new, "karczmy_morskie2");
     }
 
     private static Optional<EntityType<?>> shipType() {
@@ -105,11 +107,11 @@ final class SeaCaravans extends PersistentState {
         };
     }
 
-    /** Miejsce na port: najbliższa wiosce głęboka woda (do 160 bloków) albo null. */
+    /** Miejsce na port: najbliższa wiosce głęboka woda (do 256 bloków) albo null. */
     private static BlockPos dock(ServerWorld world, SeaRoute.Sea sea, BlockPos village) {
-        for (int radius = 32; radius <= 160; radius += 16) {
-            for (int i = 0; i < 16; i++) {
-                double angle = Math.PI * i / 8;
+        for (int radius = 32; radius <= 256; radius += 16) {
+            for (int i = 0; i < 24; i++) {
+                double angle = Math.PI * i / 12;
                 int x = village.getX() + (int) (radius * Math.cos(angle));
                 int z = village.getZ() + (int) (radius * Math.sin(angle));
                 if (sea.navigable(x, z)) {
@@ -121,25 +123,21 @@ final class SeaCaravans extends PersistentState {
     }
 
     private void plan(ServerWorld world, RoadState state) {
-        if (finder != null) {
-            finder.work(3_000_000L);
-            if (finder.done()) {
-                List<int[]> path = finder.path();
-                if (path != null && path.size() > 4) {
-                    searching.line = new Road(searching.a, searching.b);
-                    searching.line.setPath(path);
-                }
-                routes.add(searching);
-                finder = null;
-                searching = null;
-                markDirty();
+        if (task != null) {
+            if (!task.isDone()) {
+                return;
             }
+            task = null;
+            if (found != null) {
+                routes.add(found);
+                found = null;
+            }
+            markDirty();
             return;
         }
         if (routes.stream().filter(r -> r.line != null).count() >= MAX_ROUTES) {
             return;
         }
-        SeaRoute.Sea sea = seaOf(world);
         for (BlockPos a : state.villages) {
             if (inland.contains(a.asLong())) {
                 continue;
@@ -150,20 +148,39 @@ final class SeaCaravans extends PersistentState {
                         || routes.stream().anyMatch(r -> r.a.equals(a) && r.b.equals(b))) {
                     continue;
                 }
-                BlockPos from = docks.computeIfAbsent(a.asLong(), k -> dock(world, sea, a));
-                BlockPos to = from == null ? null : docks.computeIfAbsent(b.asLong(), k -> dock(world, sea, b));
-                if (from == null || to == null) {
-                    inland.add((from == null ? a : b).asLong());
-                    markDirty();
-                    return;
-                }
-                searching = new Route();
-                searching.a = a;
-                searching.b = b;
-                finder = new SeaRoute(from.getX(), from.getZ(), to.getX(), to.getZ(), sea);
+                search(world, a, b);
                 return;
             }
         }
+    }
+
+    /** Porty i trasa między parą wiosek, liczone w osobnym wątku. */
+    private void search(ServerWorld world, BlockPos a, BlockPos b) {
+        SeaRoute.Sea sea = seaOf(world);
+        task = Planner.submit(cancelled -> {
+            BlockPos from = docks.computeIfAbsent(a.asLong(), k -> dock(world, sea, a));
+            BlockPos to = from == null ? null : docks.computeIfAbsent(b.asLong(), k -> dock(world, sea, b));
+            if (from == null || to == null) {
+                inland.add((from == null ? a : b).asLong());
+                return;
+            }
+            SeaRoute finder = new SeaRoute(from.getX(), from.getZ(), to.getX(), to.getZ(), sea);
+            while (!finder.done() && !cancelled.get()) {
+                finder.work(200_000_000L);
+            }
+            if (cancelled.get()) {
+                return;
+            }
+            Route route = new Route();
+            route.a = a;
+            route.b = b;
+            List<int[]> path = finder.path();
+            if (path != null && path.size() > 4) {
+                route.line = new Road(a, b);
+                route.line.setPath(path);
+            }
+            found = route;
+        });
     }
 
     // --- statek ---
@@ -338,7 +355,8 @@ final class SeaCaravans extends PersistentState {
         SeaCaravans sea = get(world);
         long ok = sea.routes.stream().filter(r -> r.line != null).count();
         source.sendFeedback(() -> Text.literal("Szlaki morskie: " + ok
-                + (sea.finder != null ? " (szukam kolejnego)" : "")), false);
+                + (sea.task != null ? " (szukam kolejnego)" : "")
+                + ", wioski bez portu: " + sea.inland.size()), false);
         for (Route route : sea.routes) {
             if (route.line == null) {
                 continue;

@@ -20,6 +20,7 @@ final class Road {
     BlockPos inn = null;
     /** Trwające szukanie trasy (nie jest zapisywane). */
     RouteFinder finder = null;
+    java.util.concurrent.Future<?> task = null;
     /** Druga próba z dłuższymi mostami. */
     boolean longBridges = false;
     /** Przeprawy przez wodę, liczone raz po wczytaniu (nie są zapisywane). */

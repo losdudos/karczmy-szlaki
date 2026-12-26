@@ -48,7 +48,7 @@ final class RouteFinder {
     private final Terrain terrain;
     private final Map<Long, Node> nodes = new HashMap<>();
     private final PriorityQueue<Entry> open = new PriorityQueue<>((p, q) -> Double.compare(p.score, q.score));
-    private int expanded = 0;
+    private volatile int expanded = 0;
     private boolean done = false;
     private List<int[]> path = null;
 
@@ -88,6 +88,11 @@ final class RouteFinder {
             n.known = true;
         }
         return n.wet;
+    }
+
+    /** Ile punktów siatki już sprawdzono (do podglądu w /szlaki). */
+    int expanded() {
+        return expanded;
     }
 
     boolean done() {
