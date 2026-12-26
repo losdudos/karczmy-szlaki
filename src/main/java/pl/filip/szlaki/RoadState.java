@@ -94,7 +94,7 @@ final class RoadState extends PersistentState {
                 road.status = Road.CHECKING;
             }
             // Po wydłużeniu mostów jeszcze raz sprawdzamy odrzucone trasy.
-            if (nbt.getInt("v") < 2 && road.status == Road.REJECTED) {
+            if (nbt.getInt("v") < 4 && road.status == Road.REJECTED) {
                 road.status = Road.CHECKING;
             }
             if (c.contains("innPos")) {
@@ -147,7 +147,7 @@ final class RoadState extends PersistentState {
             list.add(c);
         }
         nbt.put("roads", list);
-        nbt.putInt("v", 3);
+        nbt.putInt("v", 4);
         long[] keys = workshopMask.keySet().stream().mapToLong(Long::longValue).toArray();
         int[] masks = new int[keys.length];
         for (int i = 0; i < keys.length; i++) {

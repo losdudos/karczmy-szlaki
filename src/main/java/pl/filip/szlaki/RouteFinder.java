@@ -43,6 +43,8 @@ final class RouteFinder {
     }
 
     private final int ax, az, bx, bz, ti, tj;
+    /** Najdłuższa dozwolona przeprawa. */
+    int maxWater = MAX_WATER;
     private final Terrain terrain;
     private final Map<Long, Node> nodes = new HashMap<>();
     private final PriorityQueue<Entry> open = new PriorityQueue<>((p, q) -> Double.compare(p.score, q.score));
@@ -140,7 +142,7 @@ final class RouteFinder {
         }
         boolean wet = wet(next);
         int water = wet ? from.water + (int) Math.round(length) : 0;
-        if (water > MAX_WATER) {
+        if (water > maxWater) {
             return;
         }
         wet(from);

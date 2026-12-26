@@ -37,6 +37,7 @@ public final class Szlaki implements ModInitializer {
         CaravanVillager.register();
         Caravans.register();
         Workshops.register();
+        Villages.register();
         ServerTickEvents.END_WORLD_TICK.register(this::tick);
         CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) ->
                 dispatcher.register(CommandManager.literal("szlaki")
@@ -50,6 +51,7 @@ public final class Szlaki implements ModInitializer {
         }
         ticks++;
         RoadState state = RoadState.get(world);
+        Villages.drain(world, state);
         if (ticks % 100 == 0) {
             int[] offset = SCAN[scanIndex++ % SCAN.length];
             for (ServerPlayerEntity player : world.getPlayers()) {

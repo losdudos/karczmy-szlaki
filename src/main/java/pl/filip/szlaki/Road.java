@@ -20,6 +20,8 @@ final class Road {
     BlockPos inn = null;
     /** Trwające szukanie trasy (nie jest zapisywane). */
     RouteFinder finder = null;
+    /** Druga próba z dłuższymi mostami. */
+    boolean longBridges = false;
     /** Przeprawy przez wodę, liczone raz po wczytaniu (nie są zapisywane). */
     List<Bridges.Bridge> bridges = null;
     /** Mosty nad wąwozami (zapisywane razem ze światem). */

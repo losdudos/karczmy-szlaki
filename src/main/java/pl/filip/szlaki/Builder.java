@@ -62,10 +62,16 @@ final class Builder {
                     }
                 };
                 road.finder = new RouteFinder(road.a.getX(), road.a.getZ(), road.b.getX(), road.b.getZ(), terrain);
+                if (road.longBridges) {
+                    road.finder.maxWater = 160;
+                }
             }
             road.finder.work(5_000_000L);
             if (road.finder.done()) {
-                if (road.finder.path() == null) {
+                if (road.finder.path() == null && !road.longBridges && Math.hypot(road.a.getX() - road.b.getX(),
+                        road.a.getZ() - road.b.getZ()) < 900) {
+                    road.longBridges = true;   // bliskie wioski: spróbuj jeszcze z długim mostem
+                } else if (road.finder.path() == null) {
                     road.status = Road.REJECTED;
                 } else {
                     road.setPath(road.finder.path());
