@@ -288,6 +288,27 @@ final class Caravans {
         }
     }
 
+    /** Znacznik i rejestr encji karawany (sprzątanie po poprzedniej sesji). */
+    static void mark(Entity entity) {
+        entity.addCommandTag(TAG);
+        ALIVE.add(entity.getUuid());
+    }
+
+    static void unmark(Entity entity) {
+        ALIVE.remove(entity.getUuid());
+    }
+
+    /** Kupiec na statek: towary wg wioski, z której płynie. */
+    static CaravanVillager seaMerchant(ServerWorld world, BlockPos home) {
+        CaravanVillager v = CaravanVillager.TYPE.create(world);
+        if (v != null) {
+            Goods goods = goodsFor(world, home);
+            VillagerType look = VillagerType.forBiome(world.getBiome(new BlockPos(home.getX(), 70, home.getZ())));
+            outfit(world, v, goods.name(), goods.profession(), look, goods.offers());
+        }
+        return v;
+    }
+
     private static void guard(ServerWorld world, Caravan c, double behind, double side) {
         KnightEntity knight = spawn(world, c, KnightEntity.TYPE, behind, side);
         if (knight != null) {
@@ -302,6 +323,12 @@ final class Caravans {
         if (v == null) {
             return null;
         }
+        outfit(world, v, name, profession, look, goods);
+        return c.members.get(c.members.size() - 1);
+    }
+
+    private static void outfit(ServerWorld world, CaravanVillager v, String name, VillagerProfession profession,
+                               VillagerType look, Object[][] goods) {
         v.setVillagerData(new VillagerData(look, profession, 5));
         v.setCustomName(Text.literal(name));
         TradeOfferList offers = v.getOffers();
@@ -318,7 +345,6 @@ final class Caravans {
         // Towar w rękach.
         v.equipStack(EquipmentSlot.MAINHAND, new ItemStack((Item) goods[random.nextInt(goods.length)][0]));
         v.setEquipmentDropChance(EquipmentSlot.MAINHAND, 0.0f);
-        return c.members.get(c.members.size() - 1);
     }
 
     private static void special(ServerWorld world, Caravan c, Random random, VillagerType look, double behind) {

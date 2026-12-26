@@ -64,6 +64,7 @@ public final class Szlaki implements ModInitializer {
             }
         }
         Caravans.tick(world, state, ticks);
+        SeaCaravans.tick(world, state, ticks);
         Builder.checkSomeRoad(world, state);
         if (ticks % 4 == 0) {
             Builder.buildSomeRoad(world, state);
@@ -122,6 +123,7 @@ public final class Szlaki implements ModInitializer {
                     .withColor(Formatting.GOLD)
                     .withClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, command))), false);
         }
+        SeaCaravans.list(source, overworld);
         for (String workshop : state.workshops) {
             source.sendFeedback(() -> Text.literal(workshop), false);
         }
