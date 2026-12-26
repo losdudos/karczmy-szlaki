@@ -30,6 +30,7 @@ final class Workshops {
     static final String[] KINDS = {"rybak", "kopalnia", "lowca", "mlyn",
             "tartak", "huta", "tkalnia", "wedzarnia"};
     private static final int MAX_PER_VILLAGE = 2;
+    private static final int MINE_DEPTH = 10; // tyle warstw szablonu "kopalnia" leży pod ziemią
 
     private Workshops() {
     }
@@ -87,7 +88,7 @@ final class Workshops {
         }
         BlockPos placed = kind.equals("rybak")
                 ? placeHarbor(world, template.get(), village)
-                : placeOnLand(world, template.get(), village);
+                : placeOnLand(world, template.get(), village, kind.equals("kopalnia") ? MINE_DEPTH : 0);
         if (placed != null) {
             state.workshopMask.put(village.asLong(), mask | (1 << k));
             state.workshops.add(kind + ": " + placed.getX() + " " + placed.getY() + " " + placed.getZ());
@@ -153,7 +154,7 @@ final class Workshops {
         template.place(world, origin, origin, data, world.getRandom(), 2);
     }
 
-    private static BlockPos placeOnLand(ServerWorld world, StructureTemplate template, BlockPos village) {
+    private static BlockPos placeOnLand(ServerWorld world, StructureTemplate template, BlockPos village, int depth) {
         Vec3i size = template.getSize();
         for (int radius = 72; radius <= 168; radius += 16) {
             for (int i = 0; i < 16; i++) {
@@ -168,10 +169,10 @@ final class Workshops {
                 int y = flatGround(world, Math.min(ox, ox + far[0]), Math.min(oz, oz + far[1]),
                         Math.max(ox, ox + far[0]), Math.max(oz, oz + far[1]));
                 if (y != Integer.MIN_VALUE && clearSite(world, Math.min(ox, ox + far[0]), y - 2, Math.min(oz, oz + far[1]),
-                        Math.max(ox, ox + far[0]), y + size.getY(), Math.max(oz, oz + far[1]))) {
+                        Math.max(ox, ox + far[0]), y + size.getY() - depth, Math.max(oz, oz + far[1]))) {
                     fill(world, Math.min(ox, ox + far[0]), Math.min(oz, oz + far[1]),
                             Math.max(ox, ox + far[0]), Math.max(oz, oz + far[1]), y);
-                    BlockPos origin = new BlockPos(ox, y, oz);
+                    BlockPos origin = new BlockPos(ox, y - depth, oz);
                     place(world, template, origin, rotation);
                     return new BlockPos(cx, y, cz);
                 }

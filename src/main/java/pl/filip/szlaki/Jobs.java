@@ -4,6 +4,7 @@ import net.fabricmc.fabric.api.event.player.UseEntityCallback;
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
+import net.minecraft.block.FallingBlock;
 import net.minecraft.block.LeavesBlock;
 import net.minecraft.entity.ai.brain.MemoryModuleType;
 import net.minecraft.entity.ai.brain.WalkTarget;
@@ -43,11 +44,13 @@ final class Jobs extends PersistentState {
     private static final int TREES = 6;
     private static final int LAYERS = 10;
     private static final int LOWEST = -48;
+    private static final int GALLERY = 40;
 
     private static final class Job {
         boolean active;          // praca trwa
         BlockPos home;           // stanowisko mieszkańca
-        BlockPos shaft;          // narożnik szybu (tylko sztygar)
+        BlockPos shaft;          // narożnik szybu (sztygar ze starej kopalni)
+        BlockPos face;           // znacznik przodka w komorze (sztygar z kopalni ze zjazdem)
         int depth;               // ile warstw szybu już wykopano
         int left;                // ile drzew / warstw zostało
         int wait;                // ticki do następnej czynności
@@ -87,7 +90,7 @@ final class Jobs extends PersistentState {
     private void talk(ServerWorld world, PlayerEntity player, VillagerEntity villager, boolean miner) {
         Job job = jobs.computeIfAbsent(villager.getUuid(), id -> new Job());
         if (job.active) {
-            say(player, villager, "Jeszcze pracuję. Zostało: " + job.left + (miner ? " warstw." : " drzew.")
+            say(player, villager, "Jeszcze pracuję. Zostało: " + job.left + (miner ? " porcji." : " drzew.")
                     + " Pracuję tylko za dnia.");
             return;
         }
@@ -101,19 +104,36 @@ final class Jobs extends PersistentState {
         ItemStack held = player.getMainHandStack();
         if (!held.isOf(Items.EMERALD) || held.getCount() < PRICE) {
             say(player, villager, "Za " + PRICE + " szmaragdów " + (miner
-                    ? "pogłębię szyb o " + LAYERS + " warstw." : "zetnę do " + TREES + " drzew i posadzę nowe.")
+                    ? "będę kopał w kopalni (" + LAYERS + " porcji)." : "zetnę do " + TREES + " drzew i posadzę nowe.")
                     + " Kucnij i kliknij mnie ze szmaragdami w ręce.");
             return;
         }
-        job.home = villager.getBlockPos();
+        // Gdy sztygar stoi jeszcze na dole, jego stanowisko zostaje takie jak przedtem.
+        if (job.home == null || job.face == null || villager.getBlockPos().getY() > job.face.getY() + 5) {
+            job.home = villager.getBlockPos();
+        }
         if (miner) {
-            if (job.shaft == null || finished(world, job)) {
-                job.shaft = findShaft(world, job.home);
-                job.depth = 0;
-            }
-            if (job.shaft == null) {
-                say(player, villager, "Nie mam tu gdzie kopać.");
-                return;
+            BlockPos face = findFace(world, job.home);
+            if (face != null) {
+                if (!face.equals(job.face)) {
+                    job.depth = 0;
+                }
+                job.face = face;
+                job.shaft = null;
+                if (blocked(world, job)) {
+                    say(player, villager, "Dalej nie da się bezpiecznie kopać.");
+                    return;
+                }
+            } else {
+                job.face = null;
+                if (job.shaft == null || finished(world, job)) {
+                    job.shaft = findShaft(world, job.home);
+                    job.depth = 0;
+                }
+                if (job.shaft == null) {
+                    say(player, villager, "Nie mam tu gdzie kopać.");
+                    return;
+                }
             }
         }
         held.decrement(PRICE);
@@ -129,6 +149,13 @@ final class Jobs extends PersistentState {
     static void tick(ServerWorld world) {
         Jobs state = get(world);
         if (world.getTimeOfDay() % 24000L > 12000L) {
+            // Na noc sztygar wraca z komory na górę.
+            state.jobs.forEach((id, job) -> {
+                if (job.active && job.face != null && world.getEntity(id) instanceof VillagerEntity villager
+                        && villager.getBlockY() < job.home.getY() - 3) {
+                    move(villager, job.home);
+                }
+            });
             return;
         }
         state.jobs.forEach((id, job) -> {
@@ -136,9 +163,11 @@ final class Jobs extends PersistentState {
                     && !villager.isSleeping()) {
                 if (villager.getMainHandStack().isEmpty()) {
                     villager.setStackInHand(Hand.MAIN_HAND,
-                            new ItemStack(job.shaft == null ? Items.IRON_AXE : Items.IRON_PICKAXE));
+                            new ItemStack(job.shaft == null && job.face == null ? Items.IRON_AXE : Items.IRON_PICKAXE));
                 }
-                if (job.shaft == null) {
+                if (job.face != null) {
+                    state.digFace(world, villager, job);
+                } else if (job.shaft == null) {
                     state.chop(world, villager, job);
                 } else {
                     state.dig(world, villager, job);
@@ -166,6 +195,9 @@ final class Jobs extends PersistentState {
     private void finish(VillagerEntity villager, Job job) {
         job.active = false;
         villager.setStackInHand(Hand.MAIN_HAND, ItemStack.EMPTY);
+        if (job.face != null) {
+            move(villager, job.home);
+        }
         villager.getBrain().remember(MemoryModuleType.WALK_TARGET, new WalkTarget(job.home, 0.6f, 1));
     }
 
@@ -402,13 +434,121 @@ final class Jobs extends PersistentState {
             job.left--;
         }
         if (stopped || job.left <= 0) {
-            // Gwarantowane minimum, a przy braku rud zwrot połowy zapłaty.
-            add(job, new ItemStack(Items.COAL, 4));
-            add(job, new ItemStack(Items.RAW_IRON, 2));
-            if (job.ores == 0) {
-                add(job, new ItemStack(Items.EMERALD, PRICE / 2));
-            }
+            reward(job);
             finish(villager, job);
+        }
+    }
+
+    // --- sztygar w komorze pod kopalnią ---
+
+    private static void move(VillagerEntity villager, BlockPos pos) {
+        villager.getNavigation().stop();
+        villager.getBrain().forget(MemoryModuleType.WALK_TARGET);
+        villager.refreshPositionAndAngles(pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5, villager.getYaw(), 0);
+    }
+
+    private static BlockPos findFace(ServerWorld world, BlockPos home) {
+        BlockPos best = null;
+        for (BlockPos pos : BlockPos.iterate(home.add(-24, -16, -24), home.add(24, 4, 24))) {
+            if (world.getBlockState(pos).isOf(Blocks.LODESTONE) && forward(world, pos) != null
+                    && (best == null || pos.getSquaredDistance(home) < best.getSquaredDistance(home))) {
+                best = pos.toImmutable();
+            }
+        }
+        return best;
+    }
+
+    /** Kierunek kopania: przedłużenie torów dochodzących do znacznika. */
+    private static Direction forward(ServerWorld world, BlockPos marker) {
+        for (Direction d : Direction.Type.HORIZONTAL) {
+            if (world.getBlockState(marker.up().offset(d)).isIn(BlockTags.RAILS)) {
+                return d.getOpposite();
+            }
+        }
+        return null;
+    }
+
+    private static boolean blocked(ServerWorld world, Job job) {
+        Direction ahead = forward(world, job.face);
+        if (ahead == null || job.depth >= GALLERY) {
+            return true;
+        }
+        BlockPos front = job.face.up().offset(ahead, 2 + job.depth);
+        Direction side = ahead.rotateYClockwise();
+        for (int a = -1; a <= 1; a++) {
+            for (int up = -1; up <= 3; up++) {
+                BlockPos p = front.offset(side, a).up(up);
+                BlockState s = world.getBlockState(p);
+                if (!s.getFluidState().isEmpty() || !world.getBlockState(p.offset(ahead)).getFluidState().isEmpty()) {
+                    return true;
+                }
+                // Ściana i podłoga muszą być pełną, naturalną skałą; nad stropem nic sypkiego.
+                if (up < 3 && !natural(s)) {
+                    return true;
+                }
+                if (up == 3 && s.getBlock() instanceof FallingBlock) {
+                    return true;
+                }
+            }
+        }
+        for (int up = 0; up <= 2; up++) {
+            if (!world.getBlockState(front.offset(side, 2).up(up)).getFluidState().isEmpty()
+                    || !world.getBlockState(front.offset(side, -2).up(up)).getFluidState().isEmpty()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void digFace(ServerWorld world, VillagerEntity villager, Job job) {
+        boolean stopped = blocked(world, job);
+        if (!stopped) {
+            Direction ahead = forward(world, job.face);
+            Direction side = ahead.rotateYClockwise();
+            BlockPos stand = job.face.up().offset(ahead, 1 + job.depth);
+            if (villager.getBlockPos().getSquaredDistance(stand) > 2) {
+                move(villager, stand);
+            }
+            BlockPos front = stand.offset(ahead);
+            villager.getLookControl().lookAt(front.getX() + 0.5, front.getY() + 1, front.getZ() + 0.5);
+            villager.swingHand(Hand.MAIN_HAND);
+            world.playSound(null, front, SoundEvents.BLOCK_STONE_HIT, SoundCategory.BLOCKS, 1.0f, 0.8f);
+            if (job.wait > 0) {
+                job.wait -= 10;
+                return;
+            }
+            job.wait = 200;
+            for (int a = -1; a <= 1; a++) {
+                for (int up = 0; up <= 2; up++) {
+                    BlockPos p = front.offset(side, a).up(up);
+                    BlockState s = world.getBlockState(p);
+                    if (ore(s)) {
+                        job.ores++;
+                    }
+                    if (ore(s) || world.getRandom().nextFloat() < 0.2f) {
+                        Block.getDroppedStacks(s, world, p, null).forEach(stack -> add(job, stack));
+                    }
+                    world.breakBlock(p, false);
+                }
+            }
+            if (job.depth % 4 == 2) {
+                world.setBlockState(front.offset(side, -1), Blocks.LANTERN.getDefaultState(), 3);
+            }
+            job.depth++;
+            job.left--;
+        }
+        if (stopped || job.left <= 0) {
+            reward(job);
+            finish(villager, job);
+        }
+    }
+
+    private static void reward(Job job) {
+        // Gwarantowane minimum, a przy braku rud zwrot połowy zapłaty.
+        add(job, new ItemStack(Items.COAL, 4));
+        add(job, new ItemStack(Items.RAW_IRON, 2));
+        if (job.ores == 0) {
+            add(job, new ItemStack(Items.EMERALD, PRICE / 2));
         }
     }
 
@@ -423,6 +563,7 @@ final class Jobs extends PersistentState {
             job.active = c.getBoolean("active");
             job.home = BlockPos.fromLong(c.getLong("home"));
             job.shaft = c.contains("shaft") ? BlockPos.fromLong(c.getLong("shaft")) : null;
+            job.face = c.contains("face") ? BlockPos.fromLong(c.getLong("face")) : null;
             job.depth = c.getInt("depth");
             job.left = c.getInt("left");
             job.ores = c.getInt("ores");
@@ -448,6 +589,9 @@ final class Jobs extends PersistentState {
             c.putLong("home", job.home.asLong());
             if (job.shaft != null) {
                 c.putLong("shaft", job.shaft.asLong());
+            }
+            if (job.face != null) {
+                c.putLong("face", job.face.asLong());
             }
             c.putInt("depth", job.depth);
             c.putInt("left", job.left);
