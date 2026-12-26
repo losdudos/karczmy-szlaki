@@ -55,7 +55,7 @@ final class Workshops {
                             && NAMES.contains(v.getCustomName().getString()))) {
                 villager.setAiDisabled(false);
                 if (villager.isSleeping() || villager.getCustomer() != null || !villager.getNavigation().isIdle()
-                        || world.getRandom().nextInt(3) != 0) {
+                        || !villager.getMainHandStack().isEmpty() || world.getRandom().nextInt(3) != 0) {
                     continue;
                 }
                 Vec3d target = NoPenaltyTargeting.find(villager, 6, 2);

@@ -37,6 +37,7 @@ public final class Szlaki implements ModInitializer {
         CaravanVillager.register();
         Caravans.register();
         Workshops.register();
+        Jobs.register();
         Villages.register();
         ServerTickEvents.END_WORLD_TICK.register(this::tick);
         CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) ->
@@ -66,6 +67,9 @@ public final class Szlaki implements ModInitializer {
         Builder.checkSomeRoad(world, state);
         if (ticks % 4 == 0) {
             Builder.buildSomeRoad(world, state);
+        }
+        if (ticks % 10 == 3) {
+            Jobs.tick(world);
         }
         if (ticks % 40 == 5) {
             Workshops.stir(world);
