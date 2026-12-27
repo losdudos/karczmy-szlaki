@@ -83,8 +83,15 @@ final class Bridges {
      */
     static List<Bridge> canyons(ServerWorld world, Road road, double start, double end) {
         double len = road.length();
-        double from = Math.max(0, start - 96);
-        double to = Math.min(len, end + 96);
+        double from = Math.max(0, start - 48);
+        double to = Math.min(len, end + 48);
+        // Dalej niż 48 bloków patrzymy tylko tak daleko, jak teren jest załadowany.
+        while (from > Math.max(0, start - 96) && pointLoaded(world, road, from - 8)) {
+            from = Math.max(0, from - 8);
+        }
+        while (to < Math.min(len, end + 96) && pointLoaded(world, road, to + 8)) {
+            to = Math.min(len, to + 8);
+        }
         int n = (int) ((to - from) / 2.0) + 1;
         int[] h = new int[n];
         for (int i = 0; i < n; i++) {
@@ -137,6 +144,11 @@ final class Bridges {
         return found;
     }
 
+    private static boolean pointLoaded(ServerWorld world, Road road, double d) {
+        double[] p = road.point(d / road.length());
+        return Builder.loaded(world, ((int) Math.floor(p[0])) >> 4, ((int) Math.floor(p[1])) >> 4);
+    }
+
     /** Czy wszystkie chunki pod mostem są załadowane. */
     static boolean loaded(ServerWorld world, Bridge b) {
         double len = b.length();
@@ -159,6 +171,12 @@ final class Bridges {
         double len = b.length();
         if (len < 1) {
             return;
+        }
+        for (double u = 0; u <= len; u += 2) {
+            if (Builder.insideStructure(world, (int) Math.floor(b.x0 + (b.x1 - b.x0) * u / len),
+                    (int) Math.floor(b.z0 + (b.z1 - b.z0) * u / len))) {
+                return;   // żadnych mostów przez wioski i budynki
+            }
         }
         double ux = (b.x1 - b.x0) / len;
         double uz = (b.z1 - b.z0) / len;

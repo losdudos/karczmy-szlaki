@@ -18,6 +18,10 @@ final class Road {
     int status = CHECKING;
     boolean innDone = false;
     BlockPos inn = null;
+    /** Miejsce na drodze przy karczmie (tu staje karawana) i koniec ścieżki do drzwi. */
+    BlockPos stop = null;
+    BlockPos door = null;
+    boolean spur = false;
     /** Trwające szukanie trasy (nie jest zapisywane). */
     RouteFinder finder = null;
     java.util.concurrent.Future<?> task = null;

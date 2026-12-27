@@ -82,6 +82,7 @@ public final class Szlaki implements ModInitializer {
         }
         if (ticks % 40 == 0) {
             Builder.buildSomeInn(world, state);
+                Builder.connectInns(world, state);
         }
     }
 

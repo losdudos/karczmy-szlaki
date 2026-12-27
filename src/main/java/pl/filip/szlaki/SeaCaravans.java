@@ -38,8 +38,8 @@ import java.util.Optional;
 final class SeaCaravans extends PersistentState {
     private static final Identifier SHIP = new Identifier("smallships", "cog");
     private static final double SPEED = 0.12;            // bloki na tick
-    private static final double SPAWN_RANGE = 128.0;
-    private static final double DESPAWN_RANGE = 176.0;
+    private static final double SPAWN_RANGE = 160.0;
+    private static final double DESPAWN_RANGE = 208.0;
     private static final int STAY = 1200;                // minuta postoju w porcie
     private static final int MAX_ROUTES = 6;
 
@@ -138,14 +138,18 @@ final class SeaCaravans extends PersistentState {
         if (routes.stream().filter(r -> r.line != null).count() >= MAX_ROUTES) {
             return;
         }
-        for (BlockPos a : state.villages) {
+        List<BlockPos> nearest = new ArrayList<>(state.villages);
+        nearest.sort(java.util.Comparator.comparingDouble((BlockPos v) -> world.getPlayers().stream()
+                .mapToDouble(pl -> Math.hypot(v.getX() - pl.getX(), v.getZ() - pl.getZ()))
+                .min().orElse(0)));
+        for (BlockPos a : nearest) {
             if (inland.contains(a.asLong())) {
                 continue;
             }
             for (BlockPos b : state.villages) {
                 double distance = Math.hypot(a.getX() - b.getX(), a.getZ() - b.getZ());
-                if (a.asLong() >= b.asLong() || distance > 2500 || distance < 200 || inland.contains(b.asLong())
-                        || routes.stream().anyMatch(r -> r.a.equals(a) && r.b.equals(b))) {
+                if (a.equals(b) || distance > 2500 || distance < 200 || inland.contains(b.asLong())
+                        || routes.stream().anyMatch(r -> (r.a.equals(a) && r.b.equals(b)) || (r.a.equals(b) && r.b.equals(a)))) {
                     continue;
                 }
                 search(world, a, b);
@@ -213,6 +217,17 @@ final class SeaCaravans extends PersistentState {
             }
             double[] at = where(world, route.line);
             double[] p = route.line.point(at[0] / route.line.length());
+            // Gracz przy porcie: statek stoi tam na postoju, zamiast czekać aż przypłynie.
+            boolean moored = false;
+            for (int end = 0; end <= 1; end++) {
+                double[] port = route.line.point(end);
+                if (playerWithin(world, port, SPAWN_RANGE)) {
+                    p = port;
+                    at = new double[]{end * route.line.length(), end == 0 ? 1 : -1};
+                    moored = true;
+                    break;
+                }
+            }
             int x = MathHelper.floor(p[0]);
             int z = MathHelper.floor(p[1]);
             if (!playerWithin(world, p, SPAWN_RANGE) || !Builder.loaded(world, x >> 4, z >> 4)
@@ -226,7 +241,7 @@ final class SeaCaravans extends PersistentState {
             sailing = route;
             d = at[0];
             dir = (int) at[1];
-            rest = 0;
+            rest = moored ? STAY : 0;
             yaw = heading();
             entity.refreshPositionAndAngles(p[0] + 0.5, world.getSeaLevel() - 0.3, p[1] + 0.5, yaw, 0);
             Caravans.mark(entity);

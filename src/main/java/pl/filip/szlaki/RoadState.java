@@ -21,6 +21,12 @@ final class RoadState extends PersistentState {
     /** Które budynki specjalne ma już wioska (bity wg Workshops.KINDS). */
     final Map<Long, Integer> workshopMask = new HashMap<>();
     final List<String> workshops = new ArrayList<>();
+    /** Karczmy z generacji świata: środek -> punkty ścieżki od drogi do drzwi. */
+    final Map<Long, Inn> inns = new HashMap<>();
+
+    /** facing: 0 południe (+z), 1 zachód, 2 północ, 3 wschód. */
+    record Inn(BlockPos center, BlockPos front, int facing, int halfWidth) {
+    }
 
     static RoadState get(ServerWorld world) {
         return world.getPersistentStateManager().getOrCreate(RoadState::read, RoadState::new, "karczmy_szlaki3");
@@ -100,7 +106,22 @@ final class RoadState extends PersistentState {
             if (c.contains("innPos")) {
                 road.inn = BlockPos.fromLong(c.getLong("innPos"));
             }
+            if (c.contains("stop")) {
+                road.stop = BlockPos.fromLong(c.getLong("stop"));
+                road.door = BlockPos.fromLong(c.getLong("door"));
+                road.spur = c.getBoolean("spur");
+            }
+            // Od v5 droga ma szerszy, oczyszczony z drzew przejazd - kładziemy ją jeszcze raz.
+            if (nbt.getInt("v") < 5) {
+                road.builtChunks.clear();
+            }
             state.roads.add(road);
+        }
+        long[] inns = nbt.getLongArray("jigsawInns");
+        for (int i = 0; i + 3 < inns.length; i += 4) {
+            Inn inn = new Inn(BlockPos.fromLong(inns[i]), BlockPos.fromLong(inns[i + 1]),
+                    (int) inns[i + 2], (int) inns[i + 3]);
+            state.inns.put(inns[i], inn);
         }
         state.villages.forEach(state::link);
         long[] keys = nbt.getLongArray("wsVillages");
@@ -144,10 +165,17 @@ final class RoadState extends PersistentState {
             if (road.inn != null) {
                 c.putLong("innPos", road.inn.asLong());
             }
+            if (road.stop != null) {
+                c.putLong("stop", road.stop.asLong());
+                c.putLong("door", road.door.asLong());
+                c.putBoolean("spur", road.spur);
+            }
             list.add(c);
         }
         nbt.put("roads", list);
-        nbt.putInt("v", 4);
+        nbt.putInt("v", 5);
+        nbt.putLongArray("jigsawInns", inns.values().stream().flatMapToLong(i -> java.util.stream.LongStream.of(
+                i.center().asLong(), i.front().asLong(), i.facing(), i.halfWidth())).toArray());
         long[] keys = workshopMask.keySet().stream().mapToLong(Long::longValue).toArray();
         int[] masks = new int[keys.length];
         for (int i = 0; i < keys.length; i++) {

@@ -28,7 +28,13 @@ final class Planner {
 
     static Future<?> submit(Task task) {
         int mine = epoch;
-        return THREAD.submit(() -> task.run(() -> epoch != mine));
+        return THREAD.submit(() -> {
+            try {
+                task.run(() -> epoch != mine);
+            } catch (RuntimeException e) {
+                Szlaki.LOG.error("Błąd szukania trasy", e);
+            }
+        });
     }
 
     static void cancelAll() {

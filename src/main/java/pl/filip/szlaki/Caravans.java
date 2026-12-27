@@ -23,7 +23,6 @@ import net.minecraft.village.TradeOfferList;
 import net.minecraft.village.VillagerData;
 import net.minecraft.village.VillagerProfession;
 import net.minecraft.village.VillagerType;
-import net.minecraft.world.Heightmap;
 import net.minecraft.world.biome.Biome;
 import net.minecraft.world.biome.BiomeKeys;
 
@@ -423,7 +422,7 @@ final class Caravans {
                 }
             }
         }
-        int y = world.getTopY(Heightmap.Type.MOTION_BLOCKING_NO_LEAVES, (int) Math.floor(x), (int) Math.floor(z));
+        int y = Builder.soilHeight(world, (int) Math.floor(x), (int) Math.floor(z)) + 1;
         return new Spot(x, y, z);
     }
 
@@ -432,16 +431,16 @@ final class Caravans {
         boolean night = world.getTimeOfDay() % 24000L > 12500L;
         boolean waiting = false;
         // Postój przy karczmie.
-        if (c.road.inn != null) {
+        if (c.road.stop != null) {
             double[] p = c.road.point(c.d / len);
-            double toInn = Math.hypot(c.road.inn.getX() - p[0], c.road.inn.getZ() - p[1]);
-            if (toInn < 40 && !c.restedAtInn) {
+            double toInn = Math.hypot(c.road.stop.getX() - p[0], c.road.stop.getZ() - p[1]);
+            if (toInn < 12 && !c.restedAtInn) {
                 c.rest = INN_STAY;
                 c.restedAtInn = true;
-            } else if (toInn > 80) {
+            } else if (toInn > 48) {
                 c.restedAtInn = false;
             }
-            if (toInn < 40 && night) {
+            if (toInn < 12 && night) {
                 waiting = true;
             }
         }
