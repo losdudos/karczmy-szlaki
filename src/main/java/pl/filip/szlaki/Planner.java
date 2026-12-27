@@ -12,6 +12,13 @@ final class Planner {
         t.setPriority(Thread.NORM_PRIORITY - 1);
         return t;
     });
+    /** Morze ma własny wątek, żeby nie czekało w kolejce za drogami. */
+    private static final ExecutorService SEA_THREAD = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "karczmy-morze");
+        t.setDaemon(true);
+        t.setPriority(Thread.NORM_PRIORITY - 1);
+        return t;
+    });
     /** Zmienia się po wyjściu ze świata - stare zadania wtedy się przerywają. */
     private static volatile int epoch = 0;
 
@@ -27,8 +34,16 @@ final class Planner {
     }
 
     static Future<?> submit(Task task) {
+        return run(THREAD, task);
+    }
+
+    static Future<?> submitSea(Task task) {
+        return run(SEA_THREAD, task);
+    }
+
+    private static Future<?> run(ExecutorService thread, Task task) {
         int mine = epoch;
-        return THREAD.submit(() -> {
+        return thread.submit(() -> {
             try {
                 task.run(() -> epoch != mine);
             } catch (RuntimeException e) {

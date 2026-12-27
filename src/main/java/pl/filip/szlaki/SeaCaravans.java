@@ -64,7 +64,7 @@ final class SeaCaravans extends PersistentState {
     private float yaw;
 
     static SeaCaravans get(ServerWorld world) {
-        return world.getPersistentStateManager().getOrCreate(SeaCaravans::read, SeaCaravans::new, "karczmy_morskie2");
+        return world.getPersistentStateManager().getOrCreate(SeaCaravans::read, SeaCaravans::new, "karczmy_morskie3");
     }
 
     private static Optional<EntityType<?>> shipType() {
@@ -92,7 +92,8 @@ final class SeaCaravans extends PersistentState {
         ChunkGenerator generator = world.getChunkManager().getChunkGenerator();
         NoiseConfig noise = world.getChunkManager().getNoiseConfig();
         int level = world.getSeaLevel();
-        return (x, z) -> {
+        Map<Long, Boolean> cache = new ConcurrentHashMap<>();
+        SeaRoute.Sea raw = (x, z) -> {
             // tylko woda na poziomie morza (bez jezior wyżej i suchych dołów)
             if (generator.getHeight(x, z, Heightmap.Type.WORLD_SURFACE_WG, world, noise) != level) {
                 return false;
@@ -105,6 +106,7 @@ final class SeaCaravans extends PersistentState {
             }
             return true;
         };
+        return (x, z) -> cache.computeIfAbsent(((long) x << 32) | (z & 0xffffffffL), k -> raw.navigable(x, z));
     }
 
     /** Miejsce na port: najbliższa wiosce głęboka woda (do 256 bloków) albo null. */
@@ -114,12 +116,36 @@ final class SeaCaravans extends PersistentState {
                 double angle = Math.PI * i / 12;
                 int x = village.getX() + (int) (radius * Math.cos(angle));
                 int z = village.getZ() + (int) (radius * Math.sin(angle));
-                if (sea.navigable(x, z)) {
+                if (sea.navigable(x, z) && openWater(sea, x, z)) {
                     return new BlockPos(x, world.getSeaLevel(), z);
                 }
             }
         }
         return null;
+    }
+
+    /** Czy to większy akwen, a nie staw czy zatoczka bez wyjścia. */
+    private static boolean openWater(SeaRoute.Sea sea, int x, int z) {
+        java.util.ArrayDeque<int[]> queue = new java.util.ArrayDeque<>();
+        java.util.HashSet<Long> seen = new java.util.HashSet<>();
+        queue.add(new int[]{0, 0});
+        seen.add(0L);
+        while (!queue.isEmpty()) {
+            int[] c = queue.poll();
+            // Daleko od startu - jest dokąd płynąć.
+            if (Math.abs(c[0]) >= 20 || Math.abs(c[1]) >= 20) {
+                return true;
+            }
+            for (int[] o : new int[][]{{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) {
+                int i = c[0] + o[0];
+                int j = c[1] + o[1];
+                if (seen.add(((long) i << 32) | (j & 0xffffffffL))
+                        && sea.navigable(x + i * SeaRoute.STEP, z + j * SeaRoute.STEP)) {
+                    queue.add(new int[]{i, j});
+                }
+            }
+        }
+        return false;
     }
 
     private void plan(ServerWorld world, RoadState state) {
@@ -161,7 +187,7 @@ final class SeaCaravans extends PersistentState {
     /** Porty i trasa między parą wiosek, liczone w osobnym wątku. */
     private void search(ServerWorld world, BlockPos a, BlockPos b) {
         SeaRoute.Sea sea = seaOf(world);
-        task = Planner.submit(cancelled -> {
+        task = Planner.submitSea(cancelled -> {
             BlockPos from = docks.computeIfAbsent(a.asLong(), k -> dock(world, sea, a));
             BlockPos to = from == null ? null : docks.computeIfAbsent(b.asLong(), k -> dock(world, sea, b));
             if (from == null || to == null) {
@@ -371,6 +397,7 @@ final class SeaCaravans extends PersistentState {
         long ok = sea.routes.stream().filter(r -> r.line != null).count();
         source.sendFeedback(() -> Text.literal("Szlaki morskie: " + ok
                 + (sea.task != null ? " (szukam kolejnego)" : "")
+                + ", sprawdzone pary wiosek: " + sea.routes.size()
                 + ", wioski bez portu: " + sea.inland.size()), false);
         for (Route route : sea.routes) {
             if (route.line == null) {
