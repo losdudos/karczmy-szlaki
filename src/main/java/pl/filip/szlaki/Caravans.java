@@ -79,6 +79,8 @@ final class Caravans {
         int dir = 1;
         int rest = 0;
         boolean restedAtInn = false;
+        InnNight.Place place;   // gdzie nocować; null = jeszcze nie znaleziono
+        boolean sleeping = false;
     }
 
     private static final class Member {
@@ -86,6 +88,8 @@ final class Caravans {
         double behind;      // ile bloków za czołem
         double side;        // odsunięcie od środka drogi
         Member leader;      // dla zwierząt: kto prowadzi na smyczy
+        boolean inside = false;
+        int walk = 0;       // jak długo idzie do karczmy
     }
 
     private static final Map<Road, Caravan> ACTIVE = new HashMap<>();
@@ -449,6 +453,21 @@ final class Caravans {
             waiting = true;
         }
 
+        // Nocleg: kupcy w środku, reszta przed drzwiami.
+        boolean atInn = night && c.road.stop != null
+                && Math.hypot(c.road.stop.getX() - c.road.point(c.d / len)[0],
+                c.road.stop.getZ() - c.road.point(c.d / len)[1]) < 12;
+        if (atInn && c.place == null) {
+            c.place = InnNight.find(world, c.road);
+        }
+        if (atInn && c.place != null) {
+            sleep(world, c);
+            return;
+        }
+        if (c.sleeping) {
+            wake(c);
+        }
+
         // Czoło czeka, aż reszta dojdzie.
         double worst = 0;
         for (Member m : c.members) {
@@ -481,6 +500,58 @@ final class Caravans {
                 c.rest = INN_STAY / 2;
             }
         }
+    }
+
+    private static void sleep(ServerWorld world, Caravan c) {
+        c.sleeping = true;
+        int bed = 0;
+        int out = 0;
+        for (Member m : c.members) {
+            boolean guest = m.entity instanceof CaravanVillager && bed < c.place.beds().size();
+            BlockPos bedPos = guest ? c.place.beds().get(bed++) : null;
+            if (m.inside) {
+                continue;
+            }
+            BlockPos yard = InnNight.yard(world, c.place, guest ? 0 : out++);
+            double dist = Math.sqrt(m.entity.squaredDistanceTo(yard.getX() + 0.5, yard.getY(), yard.getZ() + 0.5));
+            m.walk++;
+            if (guest && (dist < 3.5 || m.walk > 60)) {
+                // Wejście przez drzwi: smycz puszczamy, żeby się nie zerwała przez ścianę.
+                for (Member animal : c.members) {
+                    if (animal.leader == m) {
+                        animal.entity.detachLeash(true, false);
+                    }
+                }
+                m.entity.getNavigation().stop();
+                m.entity.refreshPositionAndAngles(bedPos.getX() + 0.5, bedPos.getY(), bedPos.getZ() + 0.5,
+                        m.entity.getYaw(), 0);
+                m.inside = true;
+            } else if (!guest && m.walk > 60 && dist > 6) {
+                m.entity.refreshPositionAndAngles(yard.getX() + 0.5, yard.getY(), yard.getZ() + 0.5,
+                        m.entity.getYaw(), 0);
+            } else if (dist > 1.5 && m.entity.getTarget() == null) {
+                m.entity.getNavigation().startMovingTo(yard.getX() + 0.5, yard.getY(), yard.getZ() + 0.5,
+                        speedFor(m.entity, dist));
+            }
+        }
+    }
+
+    private static void wake(Caravan c) {
+        BlockPos door = c.place.outside();
+        for (Member m : c.members) {
+            if (m.inside) {
+                m.entity.refreshPositionAndAngles(door.getX() + 0.5, door.getY(), door.getZ() + 0.5,
+                        m.entity.getYaw(), 0);
+                m.inside = false;
+            }
+            m.walk = 0;
+        }
+        for (Member m : c.members) {
+            if (m.leader != null && !m.leader.entity.isRemoved()) {
+                m.entity.attachLeash(m.leader.entity, true);
+            }
+        }
+        c.sleeping = false;
     }
 
     /** Mnożnik prędkości, żeby wszyscy szli spokojnym krokiem i nadganiali, gdy zostaną. */
