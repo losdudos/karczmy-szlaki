@@ -8,6 +8,7 @@ import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.block.Blocks;
 import net.minecraft.registry.RegistryKeys;
+import net.minecraft.registry.tag.BiomeTags;
 import net.minecraft.registry.tag.BlockTags;
 import net.minecraft.registry.tag.StructureTags;
 import net.minecraft.registry.tag.TagKey;
@@ -19,6 +20,7 @@ import net.minecraft.util.Identifier;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Vec3i;
 import net.minecraft.world.Heightmap;
+import net.minecraft.world.biome.BiomeKeys;
 import net.minecraft.world.gen.chunk.ChunkGenerator;
 import net.minecraft.world.gen.noise.NoiseConfig;
 
@@ -81,20 +83,31 @@ final class Workshops {
                 || !loaded(world, village.getX(), village.getZ())) {
             return;
         }
+        boolean desert = kind.equals("rybak") && desert(world, village);
         Optional<StructureTemplate> template = world.getStructureTemplateManager()
-                .getTemplate(new Identifier("karczmy", kind));
+                .getTemplate(new Identifier("karczmy", desert ? "rybak_pustynny" : kind));
         if (template.isEmpty() || !fitsVillage(world, village, kind)) {
             return;
         }
         BlockPos placed = kind.equals("rybak")
-                ? placeHarbor(world, template.get(), village)
-                : placeOnLand(world, template.get(), village, kind.equals("kopalnia") ? MINE_DEPTH : 0);
+                ? placeHarbor(world, template.get(), village, desert ? DESERT_HARBOR : HARBOR)
+                : placeOnLand(world, template.get(), village, depth(kind));
         if (placed != null) {
             state.workshopMask.put(village.asLong(), mask | (1 << k));
             state.workshops.add(kind + ": " + placed.getX() + " " + placed.getY() + " " + placed.getZ());
             state.markDirty();
             Szlaki.LOG.info("Budynek {} w {}", kind, placed.toShortString());
         }
+    }
+
+    /** Ile dolnych warstw szablonu leży w ziemi. */
+    private static int depth(String kind) {
+        return kind.equals("kopalnia") ? MINE_DEPTH : kind.equals("mlyn") ? 1 : 0;
+    }
+
+    private static boolean desert(ServerWorld world, BlockPos village) {
+        var biome = world.getBiome(new BlockPos(village.getX(), 70, village.getZ()));
+        return biome.matchesKey(BiomeKeys.DESERT) || biome.isIn(BiomeTags.IS_BADLANDS);
     }
 
     private static boolean loaded(ServerWorld world, int x, int z) {
@@ -274,14 +287,17 @@ final class Workshops {
 
     // --- przystań: tył na lądzie, pomost nad wodą ---
 
-    // Punkty we współrzędnych szablonu "rybak" (x przesunięte o 4).
-    private static final int[][] LAND = {{5, 2}, {13, 1}, {9, 3}};
-    private static final int[][] WATER = {{6, 13}, {12, 14}, {15, 13}, {9, 15}, {16, 12}};
-    private static final int ANCHOR_X = 9;
-    private static final int ANCHOR_Z = 13;
+    /** Punkty we współrzędnych szablonu przystani: ląd, woda i punkt zakotwiczenia. */
+    private record Harbor(int[][] land, int[][] water, int anchorX, int anchorZ) {
+    }
+
+    private static final Harbor HARBOR = new Harbor(new int[][]{{3, 2}, {9, 2}, {6, 5}},
+            new int[][]{{2, 13}, {10, 13}, {6, 17}, {1, 15}, {12, 15}}, 6, 13);
+    private static final Harbor DESERT_HARBOR = new Harbor(new int[][]{{6, 1}, {12, 1}, {9, 4}},
+            new int[][]{{5, 12}, {13, 12}, {9, 14}, {4, 13}, {15, 13}}, 9, 12);
     private static final int POSTS_DEPTH = 4;
 
-    private static BlockPos placeHarbor(ServerWorld world, StructureTemplate template, BlockPos village) {
+    private static BlockPos placeHarbor(ServerWorld world, StructureTemplate template, BlockPos village, Harbor harbor) {
         for (int radius = 40; radius <= 140; radius += 8) {
             for (int i = 0; i < 24; i++) {
                 double angle = Math.PI * i / 12;
@@ -295,11 +311,11 @@ final class Workshops {
                     continue;
                 }
                 for (BlockRotation rotation : BlockRotation.values()) {
-                    int[] anchor = turn(rotation, ANCHOR_X, ANCHOR_Z);
+                    int[] anchor = turn(rotation, harbor.anchorX(), harbor.anchorZ());
                     BlockPos origin = new BlockPos(x - anchor[0], waterY + 1 - POSTS_DEPTH, z - anchor[1]);
                     Vec3i size = template.getSize();
                     int[] far = turn(rotation, size.getX() - 1, size.getZ() - 1);
-                    if (harborFits(world, origin, rotation, waterY)
+                    if (harborFits(world, origin, rotation, waterY, harbor)
                             && clearSite(world, Math.min(origin.getX(), origin.getX() + far[0]), waterY,
                             Math.min(origin.getZ(), origin.getZ() + far[1]),
                             Math.max(origin.getX(), origin.getX() + far[0]), origin.getY() + size.getY(),
@@ -319,8 +335,8 @@ final class Workshops {
         return world.getBlockState(new BlockPos(x, y, z)).isOf(Blocks.WATER) ? y : Integer.MIN_VALUE;
     }
 
-    private static boolean harborFits(ServerWorld world, BlockPos origin, BlockRotation rotation, int waterY) {
-        for (int[] p : WATER) {
+    private static boolean harborFits(ServerWorld world, BlockPos origin, BlockRotation rotation, int waterY, Harbor harbor) {
+        for (int[] p : harbor.water()) {
             int[] t = turn(rotation, p[0], p[1]);
             int x = origin.getX() + t[0];
             int z = origin.getZ() + t[1];
@@ -328,7 +344,7 @@ final class Workshops {
                 return false;
             }
         }
-        for (int[] p : LAND) {
+        for (int[] p : harbor.land()) {
             int[] t = turn(rotation, p[0], p[1]);
             int x = origin.getX() + t[0];
             int z = origin.getZ() + t[1];
@@ -336,7 +352,7 @@ final class Workshops {
                 return false;
             }
             int h = naturalHeight(world, x, z);
-            if (h == Integer.MIN_VALUE || h < waterY - 1 || h > waterY + 3) {
+            if (h == Integer.MIN_VALUE || h < waterY - 1 || h > waterY + 2) {
                 return false;
             }
         }
