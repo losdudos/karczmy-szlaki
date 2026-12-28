@@ -180,7 +180,7 @@ final class Workshops {
                 int oz = cz - half[1];
                 int[] far = turn(rotation, size.getX() - 1, size.getZ() - 1);
                 int y = flatGround(world, Math.min(ox, ox + far[0]), Math.min(oz, oz + far[1]),
-                        Math.max(ox, ox + far[0]), Math.max(oz, oz + far[1]));
+                        Math.max(ox, ox + far[0]), Math.max(oz, oz + far[1]), depth == MINE_DEPTH ? 9 : 6);
                 if (y != Integer.MIN_VALUE && clearSite(world, Math.min(ox, ox + far[0]), y - 2, Math.min(oz, oz + far[1]),
                         Math.max(ox, ox + far[0]), y + size.getY() - depth, Math.max(oz, oz + far[1]))) {
                     fill(world, Math.min(ox, ox + far[0]), Math.min(oz, oz + far[1]),
@@ -195,7 +195,7 @@ final class Workshops {
     }
 
     /** Zwraca wysokość posadowienia albo MIN_VALUE, gdy teren się nie nadaje. */
-    private static int flatGround(ServerWorld world, int minX, int minZ, int maxX, int maxZ) {
+    private static int flatGround(ServerWorld world, int minX, int minZ, int maxX, int maxZ, int tolerance) {
         for (int cx = minX >> 4; cx <= maxX >> 4; cx++) {
             for (int cz = minZ >> 4; cz <= maxZ >> 4; cz++) {
                 if (!Builder.loaded(world, cx, cz)) {
@@ -213,7 +213,7 @@ final class Workshops {
                 }
                 low = Math.min(low, h);
                 high = Math.max(high, h);
-                if (high - low > 6) {
+                if (high - low > tolerance) {
                     return Integer.MIN_VALUE;
                 }
             }
