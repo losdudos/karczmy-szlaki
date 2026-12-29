@@ -2,6 +2,23 @@ package pl.filip.szlaki;
 
 import net.fabricmc.fabric.api.event.player.UseEntityCallback;
 import net.minecraft.block.Block;
+import net.minecraft.block.CropBlock;
+import net.minecraft.entity.passive.AnimalEntity;
+import net.minecraft.entity.passive.CowEntity;
+import net.minecraft.entity.passive.PigEntity;
+import net.minecraft.entity.passive.RabbitEntity;
+import net.minecraft.entity.passive.SheepEntity;
+import net.minecraft.particle.BlockStateParticleEffect;
+import net.minecraft.particle.ParticleEffect;
+import net.minecraft.particle.ParticleTypes;
+import net.minecraft.registry.Registries;
+import net.minecraft.registry.tag.FluidTags;
+import net.minecraft.sound.SoundEvent;
+import net.minecraft.util.Identifier;
+import net.minecraft.util.math.Box;
+import net.minecraft.util.math.Vec3d;
+import java.util.Comparator;
+import java.util.function.Predicate;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
 import net.minecraft.block.FallingBlock;
@@ -38,13 +55,25 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
-/** Zlecenia dla drwala i sztygara: kucnij i kliknij ich prawym, trzymając szmaragdy. */
+/** Zlecenia dla mieszkańców budynków: kucnij i kliknij ich prawym, trzymając szmaragdy. */
 final class Jobs extends PersistentState {
     private static final int PRICE = 8;
     private static final int TREES = 6;
     private static final int LAYERS = 10;
     private static final int LOWEST = -48;
     private static final int GALLERY = 40;
+
+    /** Praca poza drwalem i sztygarem: narzędzie w ręce, liczba czynności, opis. */
+    private record Craft(Item tool, int rounds, String offer) {
+    }
+
+    private static final Map<String, Craft> CRAFTS = Map.of(
+            "Młynarz", new Craft(Items.IRON_HOE, 24, "zbiorę dojrzałą pszenicę z okolicy i obsieję pole"),
+            "Rybak", new Craft(Items.FISHING_ROD, 10, "pójdę na ryby"),
+            "Łowca", new Craft(Items.BOW, 4, "zapoluję na dziką zwierzynę"),
+            "Szklarz", new Craft(Items.IRON_SHOVEL, 10, "nakopię piasku i wytopię szkło"),
+            "Tkaczka", new Craft(Items.SHEARS, 8, "ostrzygę owce i utkam wełnę"),
+            "Wędzarz", new Craft(Items.PORKCHOP, 8, "uwędzę zapas mięsa"));
 
     private static final class Job {
         boolean active;          // praca trwa
@@ -56,7 +85,8 @@ final class Jobs extends PersistentState {
         int wait;                // ticki do następnej czynności
         int walking;             // jak długo idzie do celu
         int ores;                // prawdziwe rudy z tego zlecenia
-        BlockPos target;         // drzewo
+        BlockPos target;         // drzewo albo miejsce pracy
+        boolean back;            // wraca z surowcem na stanowisko
         final List<ItemStack> loot = new ArrayList<>();
     }
 
@@ -73,11 +103,11 @@ final class Jobs extends PersistentState {
                 return ActionResult.PASS;
             }
             String name = villager.getCustomName().getString();
-            if (!name.equals("Drwal") && !name.equals("Sztygar")) {
+            if (!name.equals("Drwal") && !name.equals("Sztygar") && !CRAFTS.containsKey(name)) {
                 return ActionResult.PASS;
             }
             if (world instanceof ServerWorld server) {
-                get(server).talk(server, player, villager, name.equals("Sztygar"));
+                get(server).talk(server, player, villager, name);
             }
             return ActionResult.SUCCESS;
         });
@@ -87,10 +117,12 @@ final class Jobs extends PersistentState {
         player.sendMessage(Text.literal(villager.getName().getString() + ": " + text), false);
     }
 
-    private void talk(ServerWorld world, PlayerEntity player, VillagerEntity villager, boolean miner) {
+    private void talk(ServerWorld world, PlayerEntity player, VillagerEntity villager, String name) {
+        boolean miner = name.equals("Sztygar");
+        Craft craft = CRAFTS.get(name);
         Job job = jobs.computeIfAbsent(villager.getUuid(), id -> new Job());
         if (job.active) {
-            say(player, villager, "Jeszcze pracuję. Zostało: " + job.left + (miner ? " porcji." : " drzew.")
+            say(player, villager, "Jeszcze pracuję. Zostało: " + job.left + (craft != null ? " czynności." : miner ? " porcji." : " drzew.")
                     + " Pracuję tylko za dnia.");
             return;
         }
@@ -103,7 +135,7 @@ final class Jobs extends PersistentState {
         }
         ItemStack held = player.getMainHandStack();
         if (!held.isOf(Items.EMERALD) || held.getCount() < PRICE) {
-            say(player, villager, "Za " + PRICE + " szmaragdów " + (miner
+            say(player, villager, "Za " + PRICE + " szmaragdów " + (craft != null ? craft.offer() + "." : miner
                     ? "będę kopał w kopalni (" + LAYERS + " porcji)." : "zetnę do " + TREES + " drzew i posadzę nowe.")
                     + " Kucnij i kliknij mnie ze szmaragdami w ręce.");
             return;
@@ -138,7 +170,8 @@ final class Jobs extends PersistentState {
         }
         held.decrement(PRICE);
         job.active = true;
-        job.left = miner ? LAYERS : TREES;
+        job.left = craft != null ? craft.rounds() : miner ? LAYERS : TREES;
+        job.back = false;
         job.ores = 0;
         job.target = null;
         job.wait = 0;
@@ -161,11 +194,15 @@ final class Jobs extends PersistentState {
         state.jobs.forEach((id, job) -> {
             if (job.active && world.getEntity(id) instanceof VillagerEntity villager && villager.isAlive()
                     && !villager.isSleeping()) {
+                String name = villager.getCustomName() == null ? "" : villager.getCustomName().getString();
+                Craft craft = CRAFTS.get(name);
                 if (villager.getMainHandStack().isEmpty()) {
-                    villager.setStackInHand(Hand.MAIN_HAND,
-                            new ItemStack(job.shaft == null && job.face == null ? Items.IRON_AXE : Items.IRON_PICKAXE));
+                    villager.setStackInHand(Hand.MAIN_HAND, new ItemStack(craft != null ? craft.tool()
+                            : name.equals("Drwal") ? Items.IRON_AXE : Items.IRON_PICKAXE));
                 }
-                if (job.face != null) {
+                if (craft != null) {
+                    state.work(world, villager, job, name);
+                } else if (job.face != null) {
                     state.digFace(world, villager, job);
                 } else if (job.shaft == null) {
                     state.chop(world, villager, job);
@@ -212,6 +249,290 @@ final class Jobs extends PersistentState {
             }
         }
         job.loot.add(stack.copy());
+    }
+
+    // --- pozostałe zawody ---
+
+    private void work(ServerWorld world, VillagerEntity villager, Job job, String name) {
+        switch (name) {
+            case "Młynarz" -> farm(world, villager, job);
+            case "Rybak" -> fish(world, villager, job);
+            case "Łowca" -> hunt(world, villager, job);
+            case "Tkaczka" -> shear(world, villager, job);
+            case "Szklarz" -> glass(world, villager, job);
+            default -> smoke(world, villager, job);
+        }
+    }
+
+    /** Koniec jednej czynności; po ostatniej wraca do domu. */
+    private void done(VillagerEntity villager, Job job) {
+        job.left--;
+        job.target = null;
+        job.back = false;
+        if (job.left <= 0) {
+            finish(villager, job);
+        }
+    }
+
+    /** Nie ma co robić: kończy, a gdy nic nie zdobył, oddaje zapłatę. */
+    private void giveUp(VillagerEntity villager, Job job) {
+        if (job.loot.isEmpty()) {
+            add(job, new ItemStack(Items.EMERALD, PRICE));
+        }
+        finish(villager, job);
+    }
+
+    /** Czeka przy pracy; true, gdy czynność jest skończona. */
+    private static boolean busy(VillagerEntity villager, Job job, BlockPos at) {
+        villager.getLookControl().lookAt(at.getX() + 0.5, at.getY() + 0.5, at.getZ() + 0.5);
+        if (job.wait > 0) {
+            job.wait -= 10;
+            villager.swingHand(Hand.MAIN_HAND);
+            return false;
+        }
+        return true;
+    }
+
+    private static void puff(ServerWorld world, ParticleEffect particle, BlockPos at, int count) {
+        world.spawnParticles(particle, at.getX() + 0.5, at.getY() + 1.0, at.getZ() + 0.5, count, 0.25, 0.2, 0.25, 0.01);
+    }
+
+    private static void sound(ServerWorld world, BlockPos at, SoundEvent sound) {
+        world.playSound(null, at, sound, SoundCategory.NEUTRAL, 1.0f, 1.0f);
+    }
+
+    private static BlockPos nearest(ServerWorld world, BlockPos home, int r, int down, int up, Predicate<BlockPos> ok) {
+        BlockPos best = null;
+        for (BlockPos pos : BlockPos.iterate(home.add(-r, -down, -r), home.add(r, up, r))) {
+            if ((best == null || pos.getSquaredDistance(home) < best.getSquaredDistance(home))
+                    && world.isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4) && ok.test(pos)) {
+                best = pos.toImmutable();
+            }
+        }
+        return best;
+    }
+
+    private static boolean free(ServerWorld world, BlockPos pos) {
+        return world.getBlockState(pos).getCollisionShape(world, pos).isEmpty()
+                && world.getFluidState(pos).isEmpty();
+    }
+
+    /** Wolne miejsce obok stanowiska albo dom, gdy stanowiska brak. */
+    private static BlockPos beside(ServerWorld world, BlockPos home, Block... stations) {
+        BlockPos station = nearest(world, home, 12, 3, 4,
+                p -> List.of(stations).contains(world.getBlockState(p).getBlock()));
+        if (station != null) {
+            for (Direction d : Direction.Type.HORIZONTAL) {
+                BlockPos side = station.offset(d);
+                if (free(world, side) && free(world, side.up()) && !free(world, side.down())) {
+                    return side;
+                }
+            }
+        }
+        return home;
+    }
+
+    private static boolean ripe(ServerWorld world, BlockPos pos) {
+        BlockState s = world.getBlockState(pos);
+        return s.isOf(Blocks.WHEAT) && ((CropBlock) s.getBlock()).isMature(s);
+    }
+
+    private void farm(ServerWorld world, VillagerEntity villager, Job job) {
+        if (job.target == null || !ripe(world, job.target)) {
+            job.target = nearest(world, job.home, 48, 8, 8, p -> ripe(world, p));
+            job.wait = 20;
+            if (job.target == null) {
+                giveUp(villager, job);
+                return;
+            }
+        }
+        if (!walk(villager, job, job.target) || !busy(villager, job, job.target)) {
+            return;
+        }
+        world.breakBlock(job.target, false);
+        world.setBlockState(job.target, Blocks.WHEAT.getDefaultState(), 3);
+        add(job, new ItemStack(Items.WHEAT));
+        if (job.left % 4 == 0) {
+            add(job, new ItemStack(Items.BREAD));
+        }
+        done(villager, job);
+    }
+
+    /** Woda, nad którą da się stanąć na brzegu; zwraca miejsce do stania. */
+    private static BlockPos bank(ServerWorld world, BlockPos home) {
+        BlockPos water = nearest(world, home, 24, 8, 2, p -> world.getFluidState(p).isIn(FluidTags.WATER)
+                && free(world, p.up()) && standBy(world, p) != null);
+        return water == null ? null : standBy(world, water);
+    }
+
+    private static BlockPos standBy(ServerWorld world, BlockPos water) {
+        for (Direction d : Direction.Type.HORIZONTAL) {
+            BlockPos stand = water.offset(d).up();
+            if (free(world, stand) && free(world, stand.up()) && !free(world, stand.down())) {
+                return stand;
+            }
+        }
+        return null;
+    }
+
+    private void fish(ServerWorld world, VillagerEntity villager, Job job) {
+        if (job.target == null) {
+            job.target = bank(world, job.home);
+            job.wait = 120;
+            if (job.target == null) {
+                giveUp(villager, job);
+                return;
+            }
+        }
+        if (!walk(villager, job, job.target)) {
+            return;
+        }
+        BlockPos water = job.target.down();
+        for (Direction d : Direction.Type.HORIZONTAL) {
+            if (world.getFluidState(job.target.offset(d).down()).isIn(FluidTags.WATER)) {
+                water = job.target.offset(d).down();
+                break;
+            }
+        }
+        puff(world, ParticleTypes.FISHING, water, 3);
+        if (!busy(villager, job, water)) {
+            return;
+        }
+        puff(world, ParticleTypes.SPLASH, water, 25);
+        sound(world, water, SoundEvents.ENTITY_FISHING_BOBBER_SPLASH);
+        add(job, new ItemStack(world.getRandom().nextInt(3) == 0 ? Items.SALMON : Items.COD));
+        job.wait = 120;
+        job.left--;
+        if (job.left <= 0) {
+            finish(villager, job);
+        }
+    }
+
+    /** Dzikie, dorosłe zwierzę; co najmniej dwa tego gatunku zostają w okolicy. */
+    private static AnimalEntity prey(ServerWorld world, BlockPos home) {
+        List<AnimalEntity> animals = world.getEntitiesByClass(AnimalEntity.class, new Box(home).expand(48, 16, 48),
+                a -> (a instanceof PigEntity || a instanceof CowEntity || a instanceof RabbitEntity) && !a.isBaby()
+                        && !a.isLeashed() && !a.hasCustomName()
+                        && !world.getStructureAccessor().getStructureContaining(a.getBlockPos(), StructureTags.VILLAGE)
+                        .hasChildren());
+        return animals.stream()
+                .filter(a -> animals.stream().filter(b -> b.getType() == a.getType()).count() > 2)
+                .min(Comparator.comparingDouble(a -> a.squaredDistanceTo(Vec3d.ofCenter(home))))
+                .orElse(null);
+    }
+
+    private void hunt(ServerWorld world, VillagerEntity villager, Job job) {
+        AnimalEntity animal = prey(world, job.home);
+        if (animal == null) {
+            giveUp(villager, job);
+            return;
+        }
+        BlockPos at = animal.getBlockPos();
+        if (villager.squaredDistanceTo(animal) > 49) {
+            walk(villager, job, at);
+            job.wait = 40;
+            return;
+        }
+        if (!busy(villager, job, at)) {
+            return;
+        }
+        sound(world, villager.getBlockPos(), SoundEvents.ENTITY_ARROW_SHOOT);
+        puff(world, ParticleTypes.POOF, at, 12);
+        if (animal instanceof PigEntity) {
+            add(job, new ItemStack(Items.PORKCHOP, 2));
+        } else if (animal instanceof CowEntity) {
+            add(job, new ItemStack(Items.BEEF, 2));
+            add(job, new ItemStack(Items.LEATHER));
+        } else {
+            add(job, new ItemStack(Items.RABBIT));
+            add(job, new ItemStack(Items.RABBIT_HIDE));
+        }
+        animal.discard();
+        job.walking = 0;
+        done(villager, job);
+    }
+
+    private void shear(ServerWorld world, VillagerEntity villager, Job job) {
+        SheepEntity sheep = world.getEntitiesByClass(SheepEntity.class, new Box(job.home).expand(32, 8, 32),
+                        SheepEntity::isShearable).stream()
+                .min(Comparator.comparingDouble(a -> a.squaredDistanceTo(Vec3d.ofCenter(job.home))))
+                .orElse(null);
+        if (sheep == null) {
+            giveUp(villager, job);
+            return;
+        }
+        BlockPos at = sheep.getBlockPos();
+        if (villager.squaredDistanceTo(sheep) > 9) {
+            walk(villager, job, at);
+            job.wait = 40;
+            return;
+        }
+        if (!busy(villager, job, at)) {
+            return;
+        }
+        sheep.setSheared(true);
+        sound(world, at, SoundEvents.ENTITY_SHEEP_SHEAR);
+        add(job, new ItemStack(Registries.BLOCK.get(new Identifier(sheep.getColor().getName() + "_wool")), 2));
+        job.walking = 0;
+        done(villager, job);
+    }
+
+    /** Najpierw po piasek, potem do pieca. */
+    private void glass(ServerWorld world, VillagerEntity villager, Job job) {
+        if (job.target == null) {
+            job.target = job.back ? beside(world, job.home, Blocks.FURNACE, Blocks.BLAST_FURNACE, Blocks.CAMPFIRE)
+                    : nearest(world, job.home, 24, 8, 4,
+                    p -> world.getBlockState(p).isIn(BlockTags.SAND) && free(world, p.up()) && free(world, p.up(2)));
+            if (job.target == null) {
+                giveUp(villager, job);
+                return;
+            }
+            if (!job.back) {
+                job.target = job.target.up();
+            }
+            job.wait = 60;
+        }
+        if (!walk(villager, job, job.target)) {
+            return;
+        }
+        if (job.back) {
+            puff(world, ParticleTypes.FLAME, job.target, 3);
+        } else {
+            puff(world, new BlockStateParticleEffect(ParticleTypes.BLOCK, Blocks.SAND.getDefaultState()),
+                    job.target.down(), 8);
+            sound(world, job.target, SoundEvents.BLOCK_SAND_BREAK);
+        }
+        if (!busy(villager, job, job.back ? job.target : job.target.down())) {
+            return;
+        }
+        if (job.back) {
+            add(job, new ItemStack(Items.GLASS, 3));
+            done(villager, job);
+        } else {
+            job.back = true;
+            job.target = null;
+        }
+    }
+
+    private void smoke(ServerWorld world, VillagerEntity villager, Job job) {
+        if (job.target == null) {
+            job.target = beside(world, job.home, Blocks.SMOKER, Blocks.CAMPFIRE);
+            job.wait = 120;
+        }
+        if (!walk(villager, job, job.target)) {
+            return;
+        }
+        puff(world, ParticleTypes.CAMPFIRE_COSY_SMOKE, job.target.up(), 2);
+        if (!busy(villager, job, job.target)) {
+            return;
+        }
+        sound(world, job.target, SoundEvents.BLOCK_SMOKER_SMOKE);
+        add(job, new ItemStack(world.getRandom().nextBoolean() ? Items.COOKED_PORKCHOP : Items.COOKED_MUTTON, 2));
+        job.wait = 120;
+        job.left--;
+        if (job.left <= 0) {
+            finish(villager, job);
+        }
     }
 
     // --- drwal ---
@@ -567,6 +888,7 @@ final class Jobs extends PersistentState {
             job.depth = c.getInt("depth");
             job.left = c.getInt("left");
             job.ores = c.getInt("ores");
+            job.back = c.getBoolean("back");
             NbtList loot = c.getList("loot", NbtElement.COMPOUND_TYPE);
             for (int k = 0; k < loot.size(); k++) {
                 job.loot.add(ItemStack.fromNbt(loot.getCompound(k)));
@@ -596,6 +918,7 @@ final class Jobs extends PersistentState {
             c.putInt("depth", job.depth);
             c.putInt("left", job.left);
             c.putInt("ores", job.ores);
+            c.putBoolean("back", job.back);
             NbtList loot = new NbtList();
             job.loot.forEach(stack -> loot.add(stack.writeNbt(new NbtCompound())));
             c.put("loot", loot);
