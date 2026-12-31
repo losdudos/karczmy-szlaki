@@ -100,7 +100,7 @@ final class RoadState extends PersistentState {
                 road.status = Road.CHECKING;
             }
             // Po wydłużeniu mostów jeszcze raz sprawdzamy odrzucone trasy.
-            if (nbt.getInt("v") < 4 && road.status == Road.REJECTED) {
+            if (nbt.getInt("v") < 6 && road.status == Road.REJECTED) {
                 road.status = Road.CHECKING;
             }
             if (c.contains("innPos")) {
@@ -173,7 +173,7 @@ final class RoadState extends PersistentState {
             list.add(c);
         }
         nbt.put("roads", list);
-        nbt.putInt("v", 5);
+        nbt.putInt("v", 6);
         nbt.putLongArray("jigsawInns", inns.values().stream().flatMapToLong(i -> java.util.stream.LongStream.of(
                 i.center().asLong(), i.front().asLong(), i.facing(), i.halfWidth())).toArray());
         long[] keys = workshopMask.keySet().stream().mapToLong(Long::longValue).toArray();

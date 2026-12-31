@@ -55,13 +55,14 @@ final class Builder {
 
     /** Szuka trasy dla jednej drogi (porcja do 3 ms). Teren liczy generator, bez ładowania chunków. */
     static void checkSomeRoad(ServerWorld world, RoadState state) {
-        // Jedna trasa naraz, liczona w osobnym wątku.
+        int active = 0;
         for (Road road : state.roads) {
             if (road.status != Road.CHECKING || road.finder == null) {
                 continue;
             }
             if (!road.task.isDone()) {
-                return;
+                active++;
+                continue;
             }
             if (road.finder.path() == null && !road.longBridges && Math.hypot(road.a.getX() - road.b.getX(),
                     road.a.getZ() - road.b.getZ()) < 900) {
@@ -75,20 +76,22 @@ final class Builder {
             road.finder = null;
             road.task = null;
             state.markDirty();
+        }
+        if (active >= Planner.ROAD_THREADS) {
             return;
         }
         // Najpierw drogi najbliżej gracza.
         Road next = null;
         double best = Double.MAX_VALUE;
         for (Road road : state.roads) {
-            if (road.status != Road.CHECKING) {
+            if (road.status != Road.CHECKING || road.finder != null) {
                 continue;
             }
             for (var player : world.getPlayers()) {
                 double distance = Math.min(
                         Math.hypot(road.a.getX() - player.getX(), road.a.getZ() - player.getZ()),
                         Math.hypot(road.b.getX() - player.getX(), road.b.getZ() - player.getZ()))
-                        + 0.1 * road.length();
+                        + road.length();
                 if (distance < best) {
                     best = distance;
                     next = road;
@@ -128,7 +131,7 @@ final class Builder {
     static void buildSomeRoad(ServerWorld world, RoadState state) {
         for (Road road : state.roads) {
             double len = road.length();
-            if (road.status != Road.OK || len <= VILLAGE_MARGIN * 2) {
+            if (road.status != Road.OK || len <= 32) {
                 continue;
             }
             if (road.bridges == null) {
@@ -145,7 +148,7 @@ final class Builder {
                     return;
                 }
             }
-            double start = VILLAGE_MARGIN / len;
+            double start = Math.min(VILLAGE_MARGIN, len * 0.15) / len;
             double step = 0.7 / len;
             for (double t = start; t <= 1.0 - start; t += step) {
                 double[] p = road.point(t);

@@ -131,6 +131,11 @@ public final class Szlaki implements ModInitializer {
         for (String workshop : state.workshops) {
             source.sendFeedback(() -> Text.literal(workshop), false);
         }
+        long ready = state.roads.stream().filter(r -> r.status == Road.OK).count();
+        long rejected = state.roads.stream().filter(r -> r.status == Road.REJECTED).count();
+        source.sendFeedback(() -> Text.literal("Drogi gotowe: " + ready + ", odrzucone: " + rejected
+                + ", jeszcze liczone: " + (state.roads.size() - ready - rejected)
+                + (Planner.lastError == null ? "" : ", BŁĄD: " + Planner.lastError)), false);
         return state.roads.size();
     }
 }

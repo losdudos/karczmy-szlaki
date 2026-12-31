@@ -41,7 +41,7 @@ final class SeaCaravans extends PersistentState {
     private static final double SPAWN_RANGE = 160.0;
     private static final double DESPAWN_RANGE = 208.0;
     private static final int STAY = 1200;                // minuta postoju w porcie
-    private static final int MAX_ROUTES = 6;
+    private static final int MAX_ROUTES = 24;
 
     private static final class Route {
         BlockPos a, b;               // wioski
@@ -64,7 +64,7 @@ final class SeaCaravans extends PersistentState {
     private float yaw;
 
     static SeaCaravans get(ServerWorld world) {
-        return world.getPersistentStateManager().getOrCreate(SeaCaravans::read, SeaCaravans::new, "karczmy_morskie3");
+        return world.getPersistentStateManager().getOrCreate(SeaCaravans::read, SeaCaravans::new, "karczmy_morskie4");
     }
 
     private static Optional<EntityType<?>> shipType() {
@@ -172,9 +172,12 @@ final class SeaCaravans extends PersistentState {
             if (inland.contains(a.asLong())) {
                 continue;
             }
-            for (BlockPos b : state.villages) {
+            List<BlockPos> others = new ArrayList<>(state.villages);
+            others.sort(java.util.Comparator.comparingDouble((BlockPos v) ->
+                    Math.hypot(v.getX() - a.getX(), v.getZ() - a.getZ())));
+            for (BlockPos b : others) {
                 double distance = Math.hypot(a.getX() - b.getX(), a.getZ() - b.getZ());
-                if (a.equals(b) || distance > 2500 || distance < 200 || inland.contains(b.asLong())
+                if (a.equals(b) || distance > 2500 || inland.contains(b.asLong())
                         || routes.stream().anyMatch(r -> (r.a.equals(a) && r.b.equals(b)) || (r.a.equals(b) && r.b.equals(a)))) {
                     continue;
                 }
@@ -205,7 +208,7 @@ final class SeaCaravans extends PersistentState {
             route.a = a;
             route.b = b;
             List<int[]> path = finder.path();
-            if (path != null && path.size() > 4) {
+            if (path != null && path.size() >= 3) {
                 route.line = new Road(a, b);
                 route.line.setPath(path);
             }
@@ -398,7 +401,7 @@ final class SeaCaravans extends PersistentState {
         source.sendFeedback(() -> Text.literal("Szlaki morskie: " + ok
                 + (sea.task != null ? " (szukam kolejnego)" : "")
                 + ", sprawdzone pary wiosek: " + sea.routes.size()
-                + ", wioski bez portu: " + sea.inland.size()), false);
+                + " (bez przejścia wodą: " + (sea.routes.size() - ok) + "), wioski bez portu: " + sea.inland.size()), false);
         for (Route route : sea.routes) {
             if (route.line == null) {
                 continue;

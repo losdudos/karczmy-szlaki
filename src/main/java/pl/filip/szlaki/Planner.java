@@ -6,7 +6,10 @@ import java.util.concurrent.Future;
 
 /** Osobny wątek do szukania tras, żeby nie zabierać czasu grze. */
 final class Planner {
-    private static final ExecutorService THREAD = Executors.newSingleThreadExecutor(r -> {
+    static final int ROAD_THREADS = 3;
+    /** Błędy wątków - widoczne w /szlaki, żeby nie ginęły w logu. */
+    static volatile String lastError = null;
+    private static final ExecutorService THREAD = Executors.newFixedThreadPool(ROAD_THREADS, r -> {
         Thread t = new Thread(r, "karczmy-trasy");
         t.setDaemon(true);
         t.setPriority(Thread.NORM_PRIORITY - 1);
@@ -47,6 +50,7 @@ final class Planner {
             try {
                 task.run(() -> epoch != mine);
             } catch (RuntimeException e) {
+                lastError = e.toString();
                 Szlaki.LOG.error("Błąd szukania trasy", e);
             }
         });

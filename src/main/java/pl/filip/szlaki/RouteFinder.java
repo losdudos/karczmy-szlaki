@@ -78,7 +78,7 @@ final class RouteFinder {
     private double heuristic(int i, int j) {
         int dx = Math.abs(ti - i);
         int dz = Math.abs(tj - j);
-        return STEP * (Math.max(dx, dz) + 0.414 * Math.min(dx, dz));
+        return 1.4 * STEP * (Math.max(dx, dz) + 0.414 * Math.min(dx, dz));   // z zapasem: szybciej do celu
     }
 
     private boolean wet(Node n) {
